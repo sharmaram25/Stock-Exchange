@@ -203,7 +203,7 @@ These are **single-machine results from before the cluster was built**. The log 
 | Processes on one laptop, 300 ms election timeout | mostly 365 to 600 ms, up to about 1.1 s when a second vote was needed |
 | Containers in CI, 600 ms election timeout | 1,018 ms in one run |
 
-Measured on one laptop (Core i5-12500H, 16 GB, NVMe SSD, Windows 11), except the CI row. The load generator is open-loop, so a stall shows up in every request it delayed. [Full tables and commands](docs/benchmarks.md), including how the worst bottleneck was found after a wrong first guess.
+Measured on one laptop (Core i5-12500H, 16 GB, NVMe SSD, Windows 11), except the CI row. The load generator is open-loop, so a stall shows up in every request it delayed. Run it yourself with `./gradlew :engine:jmh`, `:server:loadCore`, `:server:loadHttp` and `:server:recovery`.
 
 ## Run it
 
@@ -256,6 +256,6 @@ npm --prefix web test && npm --prefix web run e2e
 | [`server/`](server/src/main/java/exchange/server) | REST, WebSocket, FIX, PostgreSQL projection, guests, metrics |
 | [`browser/`](browser/src/main/java/exchange/browser) | The edition that runs in a browser |
 | [`web/`](web/src) | The trading screen |
-| [`deploy/`](deploy) | Load balancer, HTTPS, Prometheus and Grafana, and an AWS guide that has not been run |
+| [`deploy/`](deploy) | Load balancer, HTTPS, Prometheus and Grafana |
 
-New here? Start with [`Engine.java`](engine/src/main/java/exchange/engine/Engine.java), then [`Raft.java`](engine/src/main/java/exchange/raft/Raft.java), then [`SimulatedCluster.java`](engine/src/test/java/exchange/raft/SimulatedCluster.java). [DESIGN.md](DESIGN.md) covers the log format, the invariants and the trade-offs. Its section on a standby describes the two-machine version that the cluster replaced.
+New here? Start with [`Engine.java`](engine/src/main/java/exchange/engine/Engine.java), then [`Raft.java`](engine/src/main/java/exchange/raft/Raft.java), then [`SimulatedCluster.java`](engine/src/test/java/exchange/raft/SimulatedCluster.java).

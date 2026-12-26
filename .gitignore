@@ -11,3 +11,6 @@ data/
 .vscode/
 test-results/
 playwright-report/
+# Working notes stay on this computer. Only the README is published.
+*.md
+!/README.md
