@@ -1,15 +1,22 @@
 package exchange.browser;
 
+import exchange.log.LogStore;
+import exchange.raft.Message;
+import exchange.raft.Raft;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 import org.teavm.jso.JSExport;
-import org.teavm.jso.JSFunctor;
 import org.teavm.jso.JSObject;
 import org.teavm.jso.typedarrays.Int8Array;
 
 /** The functions the web worker calls. Every request answers with JSON holding a status and a body. */
 public final class Main {
+    private static final int HEARTBEATS_PER_ELECTION = 8;
+    private static final int BLOCK_BYTES = 1 << 18;
+
     /** A file opened with the browser's synchronous access handle. */
     public interface BrowserFile extends JSObject {
         double size();
@@ -24,9 +31,16 @@ public final class Main {
         void flush();
     }
 
-    @JSFunctor
-    public interface Page extends JSObject {
-        void send(String message);
+    /** The worker around this machine. */
+    public interface Host extends JSObject {
+        void message(String json);
+
+        void reply(int request, String json);
+
+        void status(String json);
+
+        /** Carries a message to another machine, or loses it. */
+        void send(int to, Int8Array message);
     }
 
     private static LocalExchange exchange;
@@ -35,19 +49,61 @@ public final class Main {
 
     public static void main(String[] args) {}
 
+    /** @param size how many machines there are; 1 to run alone */
     @JSExport
-    public static void start(BrowserFile file, String processId, Page page) throws IOException {
-        exchange = new LocalExchange(new FileStorage(file), processId, System::currentTimeMillis, page::send, new Random());
+    public static void start(BrowserFile log, BrowserFile votes, int self, int size, int electionMillis,
+            String processId, Host host) throws IOException {
+        List<Integer> others = new ArrayList<>();
+        for (int id = 1; id <= size; id++) {
+            if (id != self) {
+                others.add(id);
+            }
+        }
+        Raft.Settings settings = size == 1 ? Raft.Settings.ALONE
+                : new Raft.Settings(self, others, electionMillis, electionMillis / HEARTBEATS_PER_ELECTION, BLOCK_BYTES);
+        exchange = new LocalExchange(settings, new FileStorage(log), new VoteLog(new FileStorage(votes)),
+                (to, message) -> host.send(to, Int8Array.copyFromJavaArray(Message.encode(message))),
+                processId, System::currentTimeMillis, () -> System.nanoTime() / 1_000_000,
+                new LocalExchange.Page() {
+                    @Override
+                    public void message(String json) {
+                        host.message(json);
+                    }
+
+                    @Override
+                    public void reply(int request, String json) {
+                        host.reply(request, json);
+                    }
+
+                    @Override
+                    public void status(String json) {
+                        host.status(json);
+                    }
+                }, new Random());
+    }
+
+    /** Returns whether it should be called again at once. */
+    @JSExport
+    public static boolean wake() throws IOException {
+        exchange.wake();
+        return exchange.isBehind();
+    }
+
+    /** Returns whether {@link #wake} should be called at once. */
+    @JSExport
+    public static boolean receive(Int8Array message) throws IOException {
+        exchange.receive(message.copyToJavaArray());
+        return exchange.isBehind();
+    }
+
+    @JSExport
+    public static void trade() throws IOException {
+        exchange.trade();
     }
 
     @JSExport
     public static void connect() {
         exchange.connect();
-    }
-
-    @JSExport
-    public static void tick() throws IOException {
-        exchange.tick();
     }
 
     @JSExport
@@ -61,19 +117,19 @@ public final class Main {
     }
 
     @JSExport
-    public static String join() throws IOException {
-        return exchange.join();
+    public static void join(int request) throws IOException {
+        exchange.join(request);
     }
 
     @JSExport
-    public static String place(String key, String symbol, String side, String type, double price, double quantity)
-            throws IOException {
-        return exchange.place(key, symbol, side, type, (long) price, (long) quantity);
+    public static void place(int request, String key, String symbol, String side, String type, double price,
+            double quantity) throws IOException {
+        exchange.place(request, key, symbol, side, type, (long) price, (long) quantity);
     }
 
     @JSExport
-    public static String cancel(String key, double order) throws IOException {
-        return exchange.cancel(key, (long) order);
+    public static void cancel(int request, String key, double order) throws IOException {
+        exchange.cancel(request, key, (long) order);
     }
 
     @JSExport
@@ -96,7 +152,7 @@ public final class Main {
         return exchange.moment((long) sequence, instrument);
     }
 
-    private record FileStorage(BrowserFile file) implements LocalExchange.Storage {
+    private record FileStorage(BrowserFile file) implements LogStore {
         @Override
         public int read(ByteBuffer into, long position) {
             byte[] bytes = file.read(position, into.remaining()).copyToJavaArray();
@@ -122,7 +178,7 @@ public final class Main {
         }
 
         @Override
-        public void flush() {
+        public void sync() {
             file.flush();
         }
     }

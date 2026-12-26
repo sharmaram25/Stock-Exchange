@@ -1,17 +1,18 @@
 package exchange.browser;
 
+import exchange.log.LogStore;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
-/** A log in memory that knows which part of it was flushed. */
-final class MemoryStorage implements LocalExchange.Storage {
+/** A file in memory that knows which part of it is safe. */
+final class MemoryStorage implements LogStore {
     private byte[] bytes = new byte[1 << 16];
     private int size;
-    int flushed;
+    int safe;
 
     MemoryStorage() {}
 
-    /** What is left of another log after its owner was killed. */
+    /** What is left of another file after its owner was killed. */
     MemoryStorage(MemoryStorage other, int survived) {
         bytes = Arrays.copyOf(other.bytes, Math.max(1, survived));
         size = survived;
@@ -52,7 +53,7 @@ final class MemoryStorage implements LocalExchange.Storage {
     }
 
     @Override
-    public void flush() {
-        flushed = size;
+    public void sync() {
+        safe = size;
     }
 }

@@ -11,9 +11,9 @@ import exchange.engine.OrderType;
 import exchange.engine.Result;
 import exchange.engine.Side;
 import exchange.engine.StateCodec;
+import exchange.log.LogEnd;
 import exchange.log.LogReader;
 import exchange.log.Position;
-import exchange.log.Terms;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -110,23 +110,11 @@ final class SimulatedCluster {
 
         void start() {
             try {
-                Terms terms = new Terms();
-                LogReader reader = LogReader.over(disk, 0, 0);
-                long latest = 0;
-                for (long before = reader.offset(); reader.next(); before = reader.offset()) {
-                    if (reader.begunTerm() > 0) {
-                        terms.begin(reader.begunTerm(), new Position(reader.sequence() - 1, before));
-                    }
-                    latest = Math.max(latest, reader.timestamp());
-                }
-                if (reader.offset() < disk.size()) {
-                    disk.truncate(reader.offset());
-                    disk.sync();
-                }
+                LogEnd end = LogEnd.find(disk);
                 List<Integer> others = new ArrayList<>(ids);
                 others.remove(Integer.valueOf(id));
                 Raft raft = new Raft(new Raft.Settings(id, others, electionMillis, electionMillis / 8, blockBytes), disk,
-                        new Position(reader.sequence(), reader.offset()), terms, snapshotAt.offset(), latest, disk,
+                        end.position(), end.terms(), snapshotAt.offset(), end.latestTime(), disk,
                         (to, message) -> transmit(id, to, message), random, now());
                 replica = new Replica(raft, StateCodec.read(snapshot), disk, snapshotAt, (sequence, at, events) -> {});
                 compared = (int) Position.START.offset();

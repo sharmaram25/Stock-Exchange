@@ -1,5 +1,6 @@
 package exchange.browser;
 
+import exchange.core.ClusterStatus;
 import exchange.log.DataDirectory;
 import exchange.market.Messages;
 import java.util.List;
@@ -84,6 +85,13 @@ final class Json {
                 .put("replayed", r.replayed()).put("truncatedBytes", r.truncatedBytes()).put("logBytes", r.logBytes())
                 .raw("millis", hundredths / 100 + "." + hundredths / 10 % 10 + hundredths % 10)
                 .put("hash", r.hash()).end();
+    }
+
+    static String of(ClusterStatus c) {
+        return object().put("self", c.self()).put("role", c.role()).put("leads", c.leads()).put("term", c.term())
+                .put("leader", c.leader()).put("logBytes", c.logBytes()).put("sequence", c.sequence())
+                .raw("others", array(c.others(), o -> object().put("id", o.id()).put("reachable", o.reachable())
+                        .put("behind", o.behind()).end())).end();
     }
 
     static String of(Messages.Book b) {

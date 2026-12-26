@@ -396,11 +396,7 @@ public final class ExchangeCore implements AutoCloseable {
             return;
         }
         nextStatus = now + STATUS_MILLIS;
-        long end = raft.written().offset();
-        status = new ClusterStatus(
-                cluster == null ? 1 : cluster.self(), raft.role(), replica.leads(), raft.term(), raft.leader(), end,
-                raft.peers(now).stream().map(peer -> new ClusterStatus.Other(
-                        peer.id(), peer.reachable(), peer.stored() == 0 ? -1 : end - peer.stored())).toList());
+        status = ClusterStatus.of(cluster == null ? 1 : cluster.self(), replica, now);
     }
 
     private static ExchangeUnavailableException notLeading() {

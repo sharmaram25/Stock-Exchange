@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import exchange.engine.Command.CloseAccount;
-import exchange.log.LogReader;
+import exchange.log.LogEnd;
 import exchange.log.Position;
 import exchange.log.Terms;
 import exchange.log.VoteStore.Vote;
@@ -38,17 +38,10 @@ class RaftTest {
     }
 
     private void start(int id) throws IOException {
-        Terms terms = new Terms();
-        LogReader reader = LogReader.over(disks[id], 0, 0);
-        for (long before = reader.offset(); reader.next(); before = reader.offset()) {
-            if (reader.begunTerm() > 0) {
-                terms.begin(reader.begunTerm(), new Position(reader.sequence() - 1, before));
-            }
-        }
+        LogEnd end = LogEnd.find(disks[id]);
         // One byte per block means one record per message.
         machines[id] = new Raft(new Raft.Settings(id, List.of(id % 3 + 1, (id + 1) % 3 + 1), ELECTION, 100, 1),
-                disks[id], new Position(reader.sequence(), reader.offset()), terms, Position.START.offset(), 0,
-                disks[id],
+                disks[id], end.position(), end.terms(), Position.START.offset(), 0, disks[id],
                 (to, message) -> wire.add(new Sent(id, to, message)), new Random(id), now);
     }
 
