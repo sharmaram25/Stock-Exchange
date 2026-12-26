@@ -179,7 +179,7 @@ The tests also found real bugs while this was being built:
 | Answered orders survive a kill | [30 kills at random moments under load](engine/src/test/java/exchange/core/CrashTest.java) |
 | Another machine takes over with everything | [12 kills in a cluster of three processes](engine/src/test/java/exchange/core/ClusterCrashTest.java), then their whole logs are compared |
 | A planned restart hands over the lead | [Six rolling restarts](engine/src/test/java/exchange/core/HandOverTest.java) with an election timeout too long to rely on |
-| The full server fails over | [The leading server is killed while guests trade](server/src/test/java/exchange/server/ServerClusterTest.java), with a real PostgreSQL |
+| The full server fails over | [The leading server is lost twice](server/src/test/java/exchange/server/ServerClusterTest.java), and a guest keeps their session, order and original answer |
 | A frozen leader is replaced | [Three containers](scripts/cluster-check.sh) in CI: one killed, one paused, then all three killed |
 | FIX clients recover from gaps, damage and restarts | [A client written by hand](server/src/test/java/exchange/server/FixGatewayTest.java), so the gateway is not tested with its own code |
 | Slow browsers cannot hold up the exchange | [A viewer that stops reading](server/src/test/java/exchange/server/live/SlowViewerTest.java) |
