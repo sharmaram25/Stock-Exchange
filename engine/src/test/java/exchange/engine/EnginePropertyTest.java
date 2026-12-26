@@ -104,7 +104,7 @@ class EnginePropertyTest {
         }
     }
 
-    @Property(tries = 1500, edgeCases = EdgeCasesMode.NONE)
+    @Property(tries = 2500, edgeCases = EdgeCasesMode.NONE)
     void matchesTheReferenceEngineAndKeepsEveryInvariant(@ForAll("streams") List<Step> steps) {
         Engine engine = new Engine();
         ReferenceEngine reference = new ReferenceEngine();

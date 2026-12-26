@@ -175,7 +175,7 @@ The tests also found real bugs while this was being built:
 | Claim | Test |
 |---|---|
 | The matching rules are right | [One short case per rule](engine/src/test/java/exchange/engine/MatchingRulesTest.java) |
-| No cash or shares appear or vanish, and first come is first served | [1,500 random streams](engine/src/test/java/exchange/engine/EnginePropertyTest.java) compared with a second, deliberately simple engine after every command |
+| No cash or shares appear or vanish, and first come is first served | [2,500 random streams](engine/src/test/java/exchange/engine/EnginePropertyTest.java) compared with a second, deliberately simple engine after every command |
 | Answered orders survive a kill | [30 kills at random moments under load](engine/src/test/java/exchange/core/CrashTest.java) |
 | Another machine takes over with everything | [12 kills in a cluster of three processes](engine/src/test/java/exchange/core/ClusterCrashTest.java), then their whole logs are compared |
 | A planned restart hands over the lead | [Six rolling restarts](engine/src/test/java/exchange/core/HandOverTest.java) with an election timeout too long to rely on |
