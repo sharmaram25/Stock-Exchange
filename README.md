@@ -125,7 +125,7 @@ A test [replays the same log on the JVM and in JavaScript](browser/src/test/java
 
 <img src="docs/images/light.png" width="920" alt="The trading screen in light mode: three machines, instruments, candle chart, order book with depth, order ticket, balances, open orders and recent trades.">
 
-React and TypeScript, with a hand-written SVG chart and no component library. It works with the keyboard alone, follows your light or dark setting, and never uses colour by itself to say buy or sell. Automated accessibility checks run in CI.
+React and TypeScript, with its own SVG chart and no component library. It works with the keyboard alone, follows your light or dark setting, and never uses colour by itself to say buy or sell. Automated accessibility checks run in CI.
 
 <table>
 <tr>
@@ -181,7 +181,7 @@ The tests also found real bugs while this was being built:
 | A planned restart hands over the lead | [Six rolling restarts](engine/src/test/java/exchange/core/HandOverTest.java) with an election timeout too long to rely on |
 | The full server fails over | [The leading server is lost twice](server/src/test/java/exchange/server/ServerClusterTest.java), and a guest keeps their session, order and original answer |
 | A frozen leader is replaced | [Three containers](scripts/cluster-check.sh) in CI: one killed, one paused, then all three killed |
-| FIX clients recover from gaps, damage and restarts | [A client written by hand](server/src/test/java/exchange/server/FixGatewayTest.java), so the gateway is not tested with its own code |
+| FIX clients recover from gaps, damage and restarts | [A separate test client](server/src/test/java/exchange/server/FixGatewayTest.java), so the gateway is not tested with its own code |
 | Slow browsers cannot hold up the exchange | [A viewer that stops reading](server/src/test/java/exchange/server/live/SlowViewerTest.java) |
 | It works for a person | [Browser tests](web/e2e/exchange.spec.ts) at 1440 px and 390 px, on both editions |
 
