@@ -1,0 +1,11 @@
+.gradle/
+build/
+node_modules/
+dist/
+data/
+.env
+*.log
+.idea/
+.vscode/
+test-results/
+playwright-report/
