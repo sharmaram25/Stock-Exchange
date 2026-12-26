@@ -60,26 +60,36 @@ class Bots implements SmartLifecycle {
 
     private void run() {
         try {
-            List<Long> ids = core.query(engine -> Market.botIds(engine.accounts())).join();
-            int instruments = Market.LISTINGS.size();
-            for (int i = 0; i < instruments; i++) {
-                strategy.startAt(i, middle(i));
-                quote(ids.get(0), i, 1);
-                quote(ids.get(1), i, 2);
-            }
             while (running) {
                 try {
-                    int instrument = random.nextInt(instruments);
-                    strategy.wander(instrument);
-                    quote(ids.get(random.nextInt(2)), instrument, 1 + random.nextInt(2));
-                    take(ids.get(2), random.nextInt(instruments));
+                    if (core.leads()) {
+                        trade();
+                    }
                 } catch (ExchangeUnavailableException | CompletionException e) {
-                    // Busy or stopping. Bots give way to people.
+                    // Busy, stopping, or no longer the leader. Bots give way to people.
                 }
-                sleepWhileIdle();
+                Thread.sleep(ACTIVE_PAUSE_MILLIS);
             }
-        } catch (InterruptedException | ExchangeUnavailableException | CompletionException e) {
+        } catch (InterruptedException e) {
             // Shutting down.
+        }
+    }
+
+    /** Trades for as long as this machine leads. */
+    private void trade() throws InterruptedException {
+        List<Long> ids = core.query(engine -> Market.botIds(engine.accounts())).join();
+        int instruments = Market.LISTINGS.size();
+        for (int i = 0; i < instruments; i++) {
+            strategy.startAt(i, middle(i));
+            quote(ids.get(0), i, 1);
+            quote(ids.get(1), i, 2);
+        }
+        while (running && core.leads()) {
+            int instrument = random.nextInt(instruments);
+            strategy.wander(instrument);
+            quote(ids.get(random.nextInt(2)), instrument, 1 + random.nextInt(2));
+            take(ids.get(2), random.nextInt(instruments));
+            sleepWhileIdle();
         }
     }
 

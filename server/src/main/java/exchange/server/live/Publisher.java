@@ -1,5 +1,6 @@
 package exchange.server.live;
 
+import exchange.core.ClusterStatus;
 import exchange.core.EventSink;
 import exchange.core.ExchangeCore;
 import exchange.engine.Event;
@@ -119,8 +120,13 @@ public class Publisher implements EventSink {
     }
 
     private void run() {
+        boolean led = core.leads();
         while (running) {
             try {
+                if (led && !core.leads()) {
+                    viewers.values().forEach(Viewer::leave); // they will find the new leader
+                }
+                led = core.leads();
                 publishFrame();
                 for (Runnable task; (task = tasks.poll()) != null; ) {
                     task.run();
@@ -187,7 +193,9 @@ public class Publisher implements EventSink {
                 continue;
             }
             if (market == null) {
-                market = encode(new Messages.Snapshot("snapshot", sentSequence, processId, core.recovery(),
+                ClusterStatus cluster = core.cluster();
+                market = encode(new Messages.Snapshot("snapshot", sentSequence, processId,
+                        cluster == null ? 0 : cluster.self(), cluster == null ? 0 : cluster.term(), core.recovery(),
                         view.books(), view.recentTrades()));
             }
             viewer.needsSnapshot = false;

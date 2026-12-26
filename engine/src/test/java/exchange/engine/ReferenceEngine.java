@@ -60,6 +60,7 @@ final class ReferenceEngine {
                 phases.put(instruments.size(), new long[] {c.referencePrice(), now, 0, 0});
                 instruments.put(instruments.size(), c);
             }
+            case Command.BeginTerm c -> {}
             case Command.Reopen c -> {
                 return reopen(c.instrument());
             }

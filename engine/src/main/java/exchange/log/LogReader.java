@@ -15,9 +15,6 @@ import java.nio.file.StandardOpenOption;
  * {@link #incompleteBytes()}; any other problem throws {@link CorruptDataException}.
  */
 public final class LogReader implements Closeable {
-    /** Of the log format. */
-    public static final int VERSION = LogFormat.VERSION;
-
     private final LogSource source;
     private ByteBuffer buffer = ByteBuffer.allocate(1 << 18).limit(0);
     private long offset;
@@ -61,6 +58,18 @@ public final class LogReader implements Closeable {
                 channel.close();
             }
         };
+    }
+
+    /** Reads records that are not in a log yet. {@code after} is the sequence before the first one. */
+    public static LogReader block(byte[] records, long after) {
+        return new LogReader((into, position) -> {
+            int length = (int) Math.min(into.remaining(), records.length - position);
+            if (length <= 0) {
+                return -1;
+            }
+            into.put(records, (int) position, length);
+            return length;
+        }, 0, after);
     }
 
     /** Reads from a known record boundary, or from offset 0 for the first record. */
@@ -131,6 +140,11 @@ public final class LogReader implements Closeable {
     /** Decodes the current record. Call at most once per record, before the next {@link #next()}. */
     public Command command() {
         return CommandCodec.read(payload);
+    }
+
+    /** The term that the current record begins, or 0. Must come before {@link #command()}. */
+    public long begunTerm() {
+        return CommandCodec.begunTerm(payload);
     }
 
     /** Where the current record ends. */

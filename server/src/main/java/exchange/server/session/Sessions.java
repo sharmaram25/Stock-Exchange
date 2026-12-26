@@ -1,6 +1,7 @@
 package exchange.server.session;
 
 import exchange.core.ExchangeCore;
+import exchange.core.ExchangeUnavailableException;
 import exchange.engine.AccountKind;
 import exchange.engine.Command;
 import exchange.engine.Result;
@@ -15,6 +16,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.concurrent.CompletionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -53,9 +55,14 @@ public class Sessions {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "FULL",
                     "The demo is full right now. Please try again in a few minutes.");
         }
-        Result result = core.submit(new Command.OpenAccount(
-                AccountKind.GUEST, "guest", settings.cash(),
-                Collections.nCopies(Market.LISTINGS.size(), settings.shares()), settings.maxCommands())).join();
+        Result result;
+        try {
+            result = core.submit(new Command.OpenAccount(
+                    AccountKind.GUEST, "guest", settings.cash(),
+                    Collections.nCopies(Market.LISTINGS.size(), settings.shares()), settings.maxCommands())).join();
+        } catch (CompletionException e) {
+            throw new ExchangeUnavailableException("The exchange is changing its leader. Please try again.");
+        }
         View.Account account = core.query(engine -> engine.account(result.sequence())).join();
         return new Opened(account, tokens.issue(account.id(), expiresAt(account)));
     }
@@ -100,6 +107,9 @@ public class Sessions {
 
     @Scheduled(fixedDelay = 15_000)
     public void closeExpired() {
+        if (!core.leads()) {
+            return;
+        }
         long now = System.currentTimeMillis();
         try {
             List<View.Account> expired = core.query(engine -> engine.accounts().stream()

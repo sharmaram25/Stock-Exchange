@@ -213,7 +213,7 @@ final class LocalExchange {
         connected = true;
         takeChanges();
         page.accept(Json.of(new Messages.Snapshot(
-                "snapshot", sentSequence, processId, recovery, view.books(), view.recentTrades())));
+                "snapshot", sentSequence, processId, 0, 0, recovery, view.books(), view.recentTrades())));
         if (guest >= 0) {
             sendAccount();
         }

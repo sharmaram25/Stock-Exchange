@@ -1,3 +1,4 @@
+# One machine. For three that replace each other: docker compose -f compose.cluster.yaml up --build
 services:
   exchange:
     build: .
@@ -11,32 +12,12 @@ services:
       SESSION_KEY: ${SESSION_KEY:-}
       # Reachable by the other containers only.
       METRICS_PORT: 9090
-      REPLICA_PORT: 7000
       FIX_PORT: 9878
     volumes: ["exchange-log:/data"]
     # The crash button relies on this: the process really dies and Docker starts a new one.
     restart: always
     # No health condition on PostgreSQL, because the exchange can trade without it.
     depends_on: [postgres]
-
-  # docker compose --profile standby up
-  # A second copy of every answered order. To let it take over:
-  #   docker compose exec standby touch /data/promote
-  standby:
-    profiles: [standby]
-    build: .
-    ports: ["${STANDBY_PORT:-8081}:8080"]
-    environment:
-      STANDBY_OF: exchange:7000
-      DATABASE_URL: jdbc:postgresql://postgres:5432/exchange
-      DATABASE_USER: exchange
-      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-exchange}
-      SESSION_KEY: ${SESSION_KEY:-}
-      REPLICA_PORT: 7000
-    volumes: ["standby-log:/data"]
-    healthcheck: { disable: true } # it serves nothing until it is promoted
-    restart: always
-    depends_on: [exchange]
 
   # docker compose --profile monitoring up, then http://localhost:3000
   prometheus:
@@ -71,5 +52,4 @@ services:
 
 volumes:
   exchange-log: # the source of truth
-  standby-log: # the second copy
   exchange-history: # can be deleted at any time and is rebuilt from the log

@@ -1,12 +1,18 @@
 package exchange.core;
 
-/** Told how each batch went. Runs on the writer thread, so it must not block. */
-@FunctionalInterface
+/** Told how the writer thread is doing. Runs on that thread, so it must not block. */
 public interface BatchMeter {
-    /**
-     * @param commands     how many commands shared one fsync
-     * @param syncNanos    writing and fsyncing them here
-     * @param confirmNanos waiting for the standby, about 0 without one
-     */
-    void batch(int commands, long syncNanos, long confirmNanos);
+    BatchMeter NONE = new BatchMeter() {
+        @Override
+        public void synced(int commands, long nanos) {}
+
+        @Override
+        public void answered(long nanos) {}
+    };
+
+    /** One fsync, which made this many commands from clients durable on this machine. */
+    void synced(int commands, long nanos);
+
+    /** The time from logging a batch to its first answer: the fsync, and in a cluster also the others'. */
+    void answered(long nanos);
 }

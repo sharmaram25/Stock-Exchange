@@ -9,9 +9,6 @@ import exchange.engine.Result;
 import exchange.engine.StateCodec;
 import exchange.log.DataDirectory;
 import exchange.log.LogReader;
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -19,14 +16,16 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 
-/** Kills an exchange process at random moments under load, over and over on the same data. Runs three such histories side by side. */
+/**
+ * Kills an exchange process at random moments under load, over and over on the same data. Runs three such
+ * histories side by side.
+ */
 @Execution(ExecutionMode.CONCURRENT)
 class CrashTest {
     private static final int KILLS = 10;
@@ -44,7 +43,12 @@ class CrashTest {
         long snapshotsUsed = 0;
 
         for (int round = 0; round < KILLS; round++) {
-            List<String> acknowledged = CrashVictim.runAndKill(directory, random);
+            VictimProcess victim = new VictimProcess(directory, 1 + random.nextLong(Long.MAX_VALUE));
+            if (random.nextInt(3) > 0) {
+                victim.awaitFirstAnswer(); // while trading
+            } // else probably while it starts and recovers
+            Thread.sleep(random.nextInt(600));
+            List<String> acknowledged = victim.kill();
             acknowledgedInTotal += acknowledged.size();
 
             // A clean replay of the whole log, ignoring snapshots.

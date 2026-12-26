@@ -52,12 +52,11 @@ class LogDamageTest {
         try (DataDirectory data = DataDirectory.open(directory)) {
             log = data.logFile();
             try (CommandLog writer = data.recover().log()) {
-                boundaries.add((int) writer.durableOffset());
+                boundaries.add((int) writer.size());
                 for (Command command : COMMANDS) {
                     long sequence = engine.lastSequence() + 1;
-                    writer.append(sequence, 1_000 + sequence, command);
-                    writer.sync();
-                    boundaries.add((int) writer.durableOffset());
+                    write(writer, sequence, command);
+                    boundaries.add((int) writer.size());
                     engine.apply(sequence, 1_000 + sequence, command, event -> {});
                     hashes.add(StateCodec.hash(engine));
                 }
@@ -65,6 +64,13 @@ class LogDamageTest {
         }
         intact = Files.readAllBytes(log);
         assertEquals(intact.length, boundaries.getLast());
+    }
+
+    private static void write(CommandLog log, long sequence, Command command) throws IOException {
+        LogRecords records = new LogRecords();
+        records.append(sequence, 1_000 + sequence, command);
+        log.append(records.bytes());
+        log.sync();
     }
 
     @Test
@@ -81,8 +87,7 @@ class LogDamageTest {
                 assertEquals(boundaries.get(last), (int) Files.size(log));
 
                 // Writing the same command again must give back exactly the original file.
-                recovered.log().append(last + 1, 1_000 + last + 1, COMMANDS.get(last));
-                recovered.log().sync();
+                write(recovered.log(), last + 1, COMMANDS.get(last));
                 recovered.log().close();
             }
             assertArrayEquals(intact, Files.readAllBytes(log));

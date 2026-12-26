@@ -31,9 +31,14 @@ public final class Messages {
      */
     public record Halt(int instrument, long ends, long price, long quantity) {}
 
-    /** The full public state, plus which server process this is and how it recovered. */
-    public record Snapshot(String type, long sequence, String processId, DataDirectory.Report recovery,
-            List<Book> books, List<Trade> trades) {}
+    /**
+     * The full public state, plus which process this is and how it recovered.
+     *
+     * @param machine the leader of the cluster, or 0 without a cluster
+     * @param term    counts the elections
+     */
+    public record Snapshot(String type, long sequence, String processId, int machine, long term,
+            DataDirectory.Report recovery, List<Book> books, List<Trade> trades) {}
 
     public record LevelChange(int instrument, Side side, long price, long quantity, int orders) {}
 

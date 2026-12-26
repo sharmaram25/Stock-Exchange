@@ -14,22 +14,26 @@ public class WriterMetrics implements BatchMeter {
     private final Counter commands;
     private final DistributionSummary batchSize;
     private final Timer sync;
-    private final Timer confirm;
+    private final Timer answer;
 
     WriterMetrics(MeterRegistry registry) {
-        commands = Counter.builder("exchange.commands").description("Commands made durable").register(registry);
+        commands = Counter.builder("exchange.commands").description("Commands accepted here and made durable").register(registry);
         batchSize = DistributionSummary.builder("exchange.batch.size")
                 .description("Commands sharing one fsync").register(registry);
         sync = Timer.builder("exchange.fsync").description("Writing and fsyncing one batch").register(registry);
-        confirm = Timer.builder("exchange.standby.confirm")
-                .description("Waiting for the standby to have a batch on its disk").register(registry);
+        answer = Timer.builder("exchange.answer")
+                .description("From logging a batch to its first answer; in a cluster this includes the other machines").register(registry);
     }
 
     @Override
-    public void batch(int count, long syncNanos, long confirmNanos) {
+    public void synced(int count, long nanos) {
         commands.increment(count);
         batchSize.record(count);
-        sync.record(syncNanos, TimeUnit.NANOSECONDS);
-        confirm.record(confirmNanos, TimeUnit.NANOSECONDS);
+        sync.record(nanos, TimeUnit.NANOSECONDS);
+    }
+
+    @Override
+    public void answered(long nanos) {
+        answer.record(nanos, TimeUnit.NANOSECONDS);
     }
 }

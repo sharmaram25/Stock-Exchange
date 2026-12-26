@@ -27,8 +27,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class CrashButton {
     private static final Logger log = LoggerFactory.getLogger(CrashButton.class);
-    /** Long enough for browsers to receive the final state hash. */
+    /** Long enough for browsers to receive the final state hash. In a cluster it only delays the takeover. */
     private static final long FAREWELL_MILLIS = 600;
+    private static final long FAREWELL_MILLIS_IN_CLUSTER = 200;
 
     private final ExchangeCore core;
     private final Publisher publisher;
@@ -61,6 +62,10 @@ public class CrashButton {
         if (!settings.enabled()) {
             throw new ApiException(HttpStatus.FORBIDDEN, "DISABLED", "The crash button is disabled on this server.");
         }
+        if (core.cluster() != null && !core.cluster().canSpareThisMachine()) {
+            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "COOLING_DOWN",
+                    "Another machine is still down, and the exchange needs a majority. Try again in a moment.");
+        }
         if (now < availableAt) {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "COOLING_DOWN",
                     "The exchange was crashed recently. Try again in " + (availableAt - now + 999) / 1000 + " seconds.");
@@ -78,7 +83,7 @@ public class CrashButton {
             log.info("Crashing on request at sequence {}, state {}", engine.lastSequence(), hash);
             publisher.announceCrash(engine.lastSequence(), hash);
             try {
-                Thread.sleep(FAREWELL_MILLIS);
+                Thread.sleep(core.cluster() == null ? FAREWELL_MILLIS : FAREWELL_MILLIS_IN_CLUSTER);
             } catch (InterruptedException e) {
                 // Crashing anyway.
             }

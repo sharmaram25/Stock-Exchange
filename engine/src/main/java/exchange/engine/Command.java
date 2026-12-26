@@ -25,6 +25,12 @@ public sealed interface Command {
         }
     }
 
+    /**
+     * Says that a machine became the leader of the cluster. Changes nothing in the market, but once it is
+     * on a majority of the machines, so is everything before it.
+     */
+    record BeginTerm(long term, int leader) implements Command {}
+
     /** Ends a halt that has lasted long enough: matches everything that crosses at one price. */
     record Reopen(int instrument) implements Command {}
 

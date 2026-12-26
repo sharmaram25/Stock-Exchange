@@ -20,6 +20,9 @@ class Reopener {
 
     @Scheduled(fixedDelay = 250)
     void reopen() {
+        if (!core.leads()) {
+            return;
+        }
         try {
             Market.dueToReopen(core.query(Engine::instruments).join(), System.currentTimeMillis())
                     .forEach(core::submit);

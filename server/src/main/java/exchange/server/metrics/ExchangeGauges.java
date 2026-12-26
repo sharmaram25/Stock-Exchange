@@ -1,7 +1,7 @@
 package exchange.server.metrics;
 
+import exchange.core.ClusterStatus;
 import exchange.core.ExchangeCore;
-import exchange.replica.Replicator;
 import exchange.server.fix.FixGateway;
 import exchange.server.history.Projector;
 import exchange.server.live.Publisher;
@@ -20,8 +20,15 @@ class ExchangeGauges {
         gauge(registry, "exchange.log.size", "Bytes in the command log", () -> core.durable().offset());
         gauge(registry, "exchange.viewers", "Browsers watching", publisher::viewers);
         gauge(registry, "exchange.fix.sessions", "Logged-on FIX clients", fix::sessions);
-        gauge(registry, "exchange.standby.in.sync", "1 when every answered command is on two disks",
-                () -> core.replicator() != null && core.replicator().state() == Replicator.State.IN_SYNC ? 1 : 0);
+        gauge(registry, "exchange.leads", "1 on the machine that accepts commands", () -> core.leads() ? 1 : 0);
+        gauge(registry, "exchange.cluster.term", "Goes up with every election",
+                () -> core.cluster() == null ? 0 : core.cluster().term());
+        gauge(registry, "exchange.cluster.reachable", "Other machines the leader hears from",
+                () -> core.cluster() == null ? 0
+                        : core.cluster().others().stream().filter(ClusterStatus.Other::reachable).count());
+        gauge(registry, "exchange.cluster.behind", "Bytes of the log that the slowest reachable machine lacks",
+                () -> core.cluster() == null ? 0 : core.cluster().others().stream()
+                        .filter(ClusterStatus.Other::reachable).mapToLong(ClusterStatus.Other::behind).max().orElse(0));
         gauge(registry, "exchange.recovery.duration", "Milliseconds the last recovery took",
                 () -> core.recovery().millis());
     }

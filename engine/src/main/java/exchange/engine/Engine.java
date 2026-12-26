@@ -94,6 +94,7 @@ public final class Engine {
             case ListInstrument list -> listInstrument(sequence, list, events);
             case OpenAccount open -> openAccount(sequence, timestamp, open, events);
             case CloseAccount close -> closeAccount(sequence, close, events);
+            case Command.BeginTerm begin -> Result.ok(sequence);
             case Reopen reopen -> reopen(sequence, timestamp, reopen, events);
         };
     }

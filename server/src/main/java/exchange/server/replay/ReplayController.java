@@ -1,6 +1,7 @@
 package exchange.server.replay;
 
 import exchange.core.ExchangeCore;
+import exchange.log.Position;
 import exchange.log.SnapshotStore;
 import exchange.log.TimeMachine;
 import exchange.market.Market;
@@ -48,7 +49,7 @@ class ReplayController {
         if (instrument < 0 || instrument >= Market.LISTINGS.size()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST", "Unknown instrument.");
         }
-        ExchangeCore.Position end = core.durable();
+        Position end = core.durable();
         TimeMachine current = machine(end.sequence());
         long wanted = Math.clamp(sequence, current.earliest(), end.sequence());
         return Rewind.describe(current.at(wanted, end.offset()), instrument,

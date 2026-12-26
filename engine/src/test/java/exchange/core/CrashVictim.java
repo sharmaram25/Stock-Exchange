@@ -9,24 +9,36 @@ import exchange.engine.Command.PlaceOrder;
 import exchange.engine.OrderType;
 import exchange.engine.Result;
 import exchange.engine.Side;
+import exchange.engine.StateCodec;
 import exchange.engine.View;
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.util.ArrayList;
-import java.util.concurrent.TimeUnit;
 import java.io.PrintStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Supplier;
 
 /**
- * Runs an exchange under load until it is killed. Prints one line for every acknowledged command, after
- * the acknowledgement, so whatever the parent process reads was promised to a client.
+ * Runs an exchange, or one machine of a cluster, under load until it is killed. Prints one line for every
+ * acknowledged command, after the acknowledgement, so whatever the parent process reads was promised to a
+ * client.
+ *
+ * <p>Arguments: directory, seed (0 for no load, only printing the state), and for a cluster this machine's
+ * number and the ports of all machines.
  */
 public final class CrashVictim {
+    static final String ACK = "ack ";
+    static final String STATE = "state ";
+    static final int ELECTION_MILLIS = 300;
+
     private static final int TRADERS = 4;
     private static final int IN_FLIGHT = 16;
 
@@ -36,10 +48,48 @@ public final class CrashVictim {
         // Frequent snapshots, so that many kills land while one is being written.
         var config = new ExchangeCore.Config(
                 defaults.directory(), defaults.queueCapacity(), 64, 300, 0, defaults.clock(), defaults.onFatal());
-        ExchangeCore core = ExchangeCore.start(config, (sequence, time, events) -> {},
-                args.length > 2 ? new ExchangeCore.ReplicaSettings(Integer.parseInt(args[2]), true) : null,
-                (commands, syncNanos, confirmNanos) -> {});
+        ExchangeCore.Cluster cluster = args.length == 2 ? null : cluster(args);
+        ExchangeCore core = ExchangeCore.start(config, (sequence, time, events) -> {}, cluster, BatchMeter.NONE);
+        if (seed == 0) {
+            printState(core);
+        }
+        for (Random random = new Random(seed); ; Thread.sleep(2)) {
+            if (core.leads()) {
+                try {
+                    trade(core, random);
+                } catch (ExecutionException | ExchangeUnavailableException e) {
+                    if (cluster == null) {
+                        throw e;
+                    } // else no longer the leader
+                }
+            }
+        }
+    }
 
+    private static ExchangeCore.Cluster cluster(String[] args) {
+        int self = Integer.parseInt(args[2]);
+        Map<Integer, Supplier<InetSocketAddress>> others = new HashMap<>();
+        for (int id = 1; id <= args.length - 3; id++) {
+            if (id != self) {
+                var address = new InetSocketAddress(InetAddress.getLoopbackAddress(), Integer.parseInt(args[2 + id]));
+                others.put(id, () -> address);
+            }
+        }
+        return new ExchangeCore.Cluster(self, Integer.parseInt(args[2 + self]), others, ELECTION_MILLIS);
+    }
+
+    private static void printState(ExchangeCore core) throws Exception {
+        for (String printed = ""; ; Thread.sleep(50)) {
+            String state = core.query(engine -> STATE + engine.lastSequence() + " " + StateCodec.hash(engine)).get();
+            if (!state.equals(printed)) {
+                System.out.println(state);
+                printed = state;
+            }
+        }
+    }
+
+    /** Returns when this machine stops being the leader. */
+    private static void trade(ExchangeCore core, Random random) throws ExecutionException, InterruptedException {
         if (core.query(engine -> engine.instruments().isEmpty()).get()) {
             core.submit(new ListInstrument("ACME", "Acme")).get();
         }
@@ -47,33 +97,46 @@ public final class CrashVictim {
             core.submit(new OpenAccount(AccountKind.BOT, "t", 1_000_000_000, List.of(1_000_000L), 1_000_000)).get();
         }
         List<Long> accounts = core.query(e -> e.accounts().stream().map(View.Account::id).toList()).get();
+        List<Thread> traders = new ArrayList<>();
         for (int i = 0; i < TRADERS; i++) {
-            Random random = new Random(seed + i);
+            Random own = new Random(random.nextLong());
             long account = accounts.get(i);
-            Thread.ofPlatform().start(() -> trade(core, account, random));
+            traders.add(Thread.ofPlatform().start(() -> trade(core, account, own)));
+        }
+        for (Thread trader : traders) {
+            trader.join();
         }
     }
 
     private static void trade(ExchangeCore core, long account, Random random) {
         PrintStream out = System.out;
         long lastOrder = 0;
-        while (true) {
-            Command[] commands = new Command[IN_FLIGHT];
-            CompletableFuture<?>[] answers = new CompletableFuture<?>[IN_FLIGHT];
-            for (int i = 0; i < IN_FLIGHT; i++) {
-                UUID key = new UUID(random.nextLong(), random.nextLong());
-                commands[i] = random.nextInt(4) == 0
-                        ? new CancelOrder(account, key, lastOrder)
-                        : new PlaceOrder(
-                                account, key, 0, random.nextBoolean() ? Side.BUY : Side.SELL, OrderType.LIMIT,
-                                95 + random.nextInt(11), 1 + random.nextInt(20));
-                answers[i] = core.submit(commands[i]);
+        for (boolean leading = true; leading; ) {
+            List<Command> commands = new ArrayList<>();
+            List<CompletableFuture<Result>> answers = new ArrayList<>();
+            try {
+                for (int i = 0; i < IN_FLIGHT; i++) {
+                    UUID key = new UUID(random.nextLong(), random.nextLong());
+                    Command command = random.nextInt(4) == 0
+                            ? new CancelOrder(account, key, lastOrder)
+                            : new PlaceOrder(
+                                    account, key, 0, random.nextBoolean() ? Side.BUY : Side.SELL, OrderType.LIMIT,
+                                    95 + random.nextInt(11), 1 + random.nextInt(20));
+                    answers.add(core.submit(command));
+                    commands.add(command);
+                }
+            } catch (ExchangeUnavailableException e) {
+                leading = false;
             }
             StringBuilder lines = new StringBuilder();
-            for (int i = 0; i < IN_FLIGHT; i++) {
-                Result result = (Result) answers[i].join();
-                lastOrder = result.sequence();
-                lines.append(describe(commands[i], result)).append('\n');
+            for (int i = 0; i < answers.size(); i++) {
+                try {
+                    Result result = answers.get(i).join();
+                    lastOrder = result.sequence();
+                    lines.append(describe(commands.get(i), result)).append('\n');
+                } catch (CompletionException e) {
+                    leading = false; // the outcome is unknown, so nothing was promised
+                }
             }
             synchronized (out) {
                 out.print(lines);
@@ -83,40 +146,7 @@ public final class CrashVictim {
     }
 
     /** Fully describes a command and its answer on one line. */
-    public static String describe(Command command, Result result) {
-        return "ack " + command + " => " + result;
-    }
-
-    /** Returns the acknowledgements read from the process before it died. */
-    public static List<String> runAndKill(Path directory, Random random, String... more) throws IOException, InterruptedException {
-        List<String> command = new ArrayList<>(List.of(
-                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC", "-Xshare:auto",
-                "-cp", System.getProperty("java.class.path"),
-                CrashVictim.class.getName(), directory.toString(), Long.toString(random.nextLong())));
-        command.addAll(List.of(more));
-        Process process = new ProcessBuilder(command)
-                .redirectError(ProcessBuilder.Redirect.INHERIT)
-                .start();
-        List<String> acknowledged = new ArrayList<>();
-        Thread reader = Thread.ofPlatform().start(() -> {
-            try (BufferedReader lines = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                for (String line; (line = lines.readLine()) != null; ) {
-                    acknowledged.add(line);
-                }
-            } catch (IOException e) {
-                // The pipe breaks when the process dies.
-            }
-        });
-        // Long enough to usually be trading, short enough to sometimes hit startup and recovery.
-        if (process.waitFor(150 + random.nextInt(900), TimeUnit.MILLISECONDS)) {
-            throw new AssertionError("exited by itself");
-        }
-        process.destroyForcibly().waitFor();
-        reader.join();
-        if (!acknowledged.isEmpty() && !acknowledged.getLast().endsWith("]")) {
-            acknowledged.removeLast(); // the kill cut this line short
-        }
-        return acknowledged;
+    static String describe(Command command, Result result) {
+        return ACK + command + " => " + result;
     }
 }

@@ -1,0 +1,17 @@
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	reverse_proxy machine1:8080 machine2:8080 machine3:8080 {
+		# Only the leader answers this with 200.
+		health_uri /api/leader
+		health_interval 200ms
+		health_timeout 400ms
+		# During an election a request waits here instead of failing.
+		lb_policy first
+		lb_try_duration 5s
+		lb_try_interval 50ms
+	}
+}

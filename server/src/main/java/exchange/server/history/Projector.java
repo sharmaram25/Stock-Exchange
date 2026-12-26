@@ -28,11 +28,16 @@ import org.springframework.transaction.support.TransactionTemplate;
  * {@code projection} records how far it got and changes in the same transaction as the data, so every
  * command is counted exactly once. Whatever goes wrong, the cure is the same: start again from what the
  * database says. That one path covers normal running, catching up and rebuilding from nothing.
+ *
+ * <p>In a cluster only the leader does this. For a moment two machines may believe they lead, which is
+ * harmless: both only save final commands, and the second one to save a command finds {@code projection}
+ * changed and starts again.
  */
 @Component
 public class Projector implements SmartLifecycle {
     static final long CANDLE_MILLIS = 5_000;
     private static final int MAX_COMMANDS_PER_TRANSACTION = 1_000;
+    private static final long FOLLOWER_PAUSE_MILLIS = 1_000;
     private static final Logger log = LoggerFactory.getLogger(Projector.class);
 
     private final ExchangeCore core;
@@ -85,7 +90,12 @@ public class Projector implements SmartLifecycle {
         boolean failing = false;
         while (running) {
             try {
-                follow();
+                if (core.leads()) {
+                    follow();
+                } else {
+                    keepUp();
+                }
+                failing = false;
             } catch (IOException | RuntimeException e) {
                 if (!failing) {
                     log.warn("History is behind and will catch up once this is resolved: {}", e.toString());
@@ -93,6 +103,15 @@ public class Projector implements SmartLifecycle {
                 failing = true;
                 sleep(1_000);
             }
+        }
+    }
+
+    /** On a machine that does not lead: remembers how far history got, to keep the snapshot it would need. */
+    private void keepUp() {
+        projected = jdbc.sql("SELECT last_sequence FROM projection").query(Long.class).optional().orElse(0L);
+        core.readerReached(projected);
+        for (long waited = 0; waited < FOLLOWER_PAUSE_MILLIS && running && !core.leads(); waited += 20) {
+            sleep(20);
         }
     }
 
@@ -107,7 +126,7 @@ public class Projector implements SmartLifecycle {
         try (LogReader reader = snapshot.isPresent()
                 ? LogReader.openAt(core.data().logFile(), snapshot.get().logOffset(), engine.lastSequence())
                 : LogReader.open(core.data().logFile())) {
-            while (running) {
+            while (running && core.leads()) {
                 reader.limit(core.durable().offset());
                 Changes changes = new Changes();
                 int commands = 0;
@@ -136,13 +155,16 @@ public class Projector implements SmartLifecycle {
         }
     }
 
-    /** The last projected sequence. Clears the tables first if they were filled from a different log. */
+    /**
+     * The last projected sequence. Clears the tables first if they were filled from a different log. Logs are
+     * told apart by when their first command was sent. The record that begins a cluster's log has no time.
+     */
     private long startingPoint() throws IOException {
         OptionalLong logId = OptionalLong.empty();
         try (LogReader reader = LogReader.open(core.data().logFile())) {
             reader.limit(core.durable().offset());
-            if (reader.next()) {
-                logId = OptionalLong.of(reader.timestamp());
+            while (logId.isEmpty() && reader.next()) {
+                logId = reader.timestamp() > 0 ? OptionalLong.of(reader.timestamp()) : OptionalLong.empty();
             }
         }
         long id = logId.orElseThrow(() -> new IllegalStateException("The command log is still empty"));

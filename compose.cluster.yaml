@@ -1,0 +1,53 @@
+# Three machines that replace each other, and a load balancer that finds the leader.
+#   docker compose -f compose.cluster.yaml up --build
+# Everything here runs on one computer, so this shows how the exchange survives dead and frozen machines,
+# not a dead computer. For that, start one machine per computer with the same MACHINES and SESSION_KEY.
+name: exchange-cluster
+
+x-machine: &machine
+  build: .
+  networks: { default: { aliases: [exchange] } } # all three at once, for Prometheus
+  # The crash button relies on this: the process really dies and Docker starts a new one.
+  restart: always
+  depends_on: [postgres]
+
+x-environment: &environment
+  MACHINES: 1=machine1:7000,2=machine2:7000,3=machine3:7000
+  # Signs guest sessions. Change it before letting anyone else in.
+  SESSION_KEY: ${SESSION_KEY:-only-for-trying-this-out-on-your-own-computer}
+  DATABASE_URL: jdbc:postgresql://postgres:5432/exchange
+  DATABASE_USER: exchange
+  DATABASE_PASSWORD: ${DATABASE_PASSWORD:-exchange}
+  FORWARD_HEADERS: native # the balancer below sets them
+  METRICS_PORT: 9090
+  JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=20
+
+services:
+  machine1:
+    <<: *machine
+    environment: { <<: *environment, MACHINE: 1 }
+    volumes: ["log1:/data"]
+  machine2:
+    <<: *machine
+    environment: { <<: *environment, MACHINE: 2 }
+    volumes: ["log2:/data"]
+  machine3:
+    <<: *machine
+    environment: { <<: *environment, MACHINE: 3 }
+    volumes: ["log3:/data"]
+
+  balancer:
+    image: caddy:2
+    ports: ["${PORT:-8080}:8080"]
+    volumes: ["./deploy/Caddyfile.cluster:/etc/caddy/Caddyfile:ro"]
+    restart: always
+
+  postgres: { extends: { file: compose.yaml, service: postgres } }
+  prometheus: { extends: { file: compose.yaml, service: prometheus } }
+  grafana: { extends: { file: compose.yaml, service: grafana } }
+
+volumes:
+  log1:
+  log2:
+  log3:
+  exchange-history:

@@ -73,7 +73,7 @@ final class Json {
 
     static String of(Messages.Snapshot m) {
         return object().put("type", m.type()).put("sequence", m.sequence()).put("processId", m.processId())
-                .raw("recovery", of(m.recovery())).raw("books", array(m.books(), Json::of))
+                .put("machine", m.machine()).put("term", m.term()).raw("recovery", of(m.recovery())).raw("books", array(m.books(), Json::of))
                 .raw("trades", array(m.trades(), Json::of)).end();
     }
 

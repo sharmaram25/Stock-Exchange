@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 /**
  * Signs and checks session cookies: {@code account.expiry.signature}. Nothing is stored on the server, so
  * sessions survive a crash. The key lives next to the log, because account IDs only mean something there,
- * unless it is given as a setting so that a standby can recognise the same guests.
+ * unless it is given as a setting so that all machines of a cluster recognise the same guests.
  */
 @Component
 public final class SessionToken {

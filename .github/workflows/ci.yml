@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, "try/**"]
   pull_request:
 
 permissions:
@@ -79,16 +79,19 @@ jobs:
         uses: actions/deploy-pages@v5
 
   docker:
-    name: docker compose, crash and recover
+    name: docker compose, ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: crash and recover, file: compose.yaml, check: crash-check.sh }
+          - { name: three machines, file: compose.cluster.yaml, check: cluster-check.sh }
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env: { COMPOSE_FILE: "${{ matrix.file }}", COMPOSE_PROFILES: monitoring }
     steps:
       - uses: actions/checkout@v7
       - run: docker compose up --build --detach
-      - run: bash scripts/crash-check.sh http://localhost:8080
-      - run: docker compose --profile standby --profile monitoring up --build --detach
-        env: { SESSION_KEY: only-used-in-this-test-0123456789abcdef }
-      - run: bash scripts/failover-check.sh
-        env: { SESSION_KEY: only-used-in-this-test-0123456789abcdef }
-      - run: docker compose --profile standby --profile monitoring logs
+      - run: bash scripts/${{ matrix.check }}
+      - run: docker compose logs
         if: failure()

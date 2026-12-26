@@ -40,9 +40,10 @@ exchange:
   crash:
     enabled: true
     cooldown: 60s
-  replica:
-    port: ${REPLICA_PORT:0}
-    required: ${STANDBY_REQUIRED:false}
+  cluster:
+    self: ${MACHINE:0}
+    machines: ${MACHINES:}
+    election-millis: ${ELECTION_MILLIS:600}
   fix:
     port: ${FIX_PORT:0}
     max-sessions: 50
@@ -52,9 +53,9 @@ management:
   server.port: ${METRICS_PORT:-1}
   endpoints.web.exposure.include: health,prometheus
   metrics.distribution:
-    percentiles-histogram: { exchange.fsync: true, exchange.standby.confirm: true, http.server.requests: true }
-    minimum-expected-value: { exchange.fsync: 100us, exchange.standby.confirm: 100us, http.server.requests: 500us }
-    maximum-expected-value: { exchange.fsync: 1s, exchange.standby.confirm: 2s, http.server.requests: 5s }
+    percentiles-histogram: { exchange.fsync: true, exchange.answer: true, http.server.requests: true }
+    minimum-expected-value: { exchange.fsync: 100us, exchange.answer: 100us, http.server.requests: 500us }
+    maximum-expected-value: { exchange.fsync: 1s, exchange.answer: 2s, http.server.requests: 5s }
 
 logging.level:
   root: warn

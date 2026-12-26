@@ -115,7 +115,9 @@ final class FixSession {
         String problem = null;
         OptionalLong account = OptionalLong.empty();
         int seconds = number(message.get(108));
-        if (!message.is(56, COMP_ID)) {
+        if (!core.leads()) {
+            problem = "Another machine leads the exchange. Connect to that one";
+        } else if (!message.is(56, COMP_ID)) {
             problem = "TargetCompID must be " + COMP_ID;
         } else if (!message.is(141, "Y") || !message.is(34, "1")) {
             problem = "Every session starts at 1. Log on with ResetSeqNumFlag=Y and MsgSeqNum=1";
@@ -172,6 +174,10 @@ final class FixSession {
                     return;
                 }
                 case null -> {}
+            }
+            if (!core.leads()) {
+                logout("This machine no longer leads the exchange. Connect to the one that does");
+                return;
             }
             long now = System.nanoTime();
             if (now - lastOut >= heartbeatNanos) {

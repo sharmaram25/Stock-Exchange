@@ -34,7 +34,13 @@ public final class DataDirectory implements Closeable {
             double millis,
             String hash) {}
 
-    public record Recovered(Engine engine, CommandLog log, Report report) {}
+    /**
+     * @param engine   the state after {@code applied}
+     * @param end      where the log ends, which is further when other machines have to confirm the rest
+     * @param latest   the highest timestamp in the log
+     */
+    public record Recovered(
+            Engine engine, CommandLog log, Position applied, Position end, Terms terms, long latest, Report report) {}
 
     private final Path directory;
     private final FileChannel lockFile;
@@ -78,8 +84,18 @@ public final class DataDirectory implements Closeable {
         return LogReader.source(FileChannel.open(logFile(), StandardOpenOption.READ));
     }
 
-    /** Rebuilds the engine: every log record is checked, but only those after the snapshot are applied. */
+    /** For an exchange on a single machine, where everything in the log counts. */
     public Recovered recover() throws IOException {
+        return recover(true);
+    }
+
+    /**
+     * Rebuilds the engine. Every log record is checked, but only those after the snapshot are applied.
+     *
+     * @param alone false on a machine of a cluster: records after the snapshot are then left for later,
+     *              because the last of them may never have reached a majority
+     */
+    public Recovered recover(boolean alone) throws IOException {
         long started = System.nanoTime();
         CommandLog.createIfMissing(logFile());
         Optional<SnapshotStore.Snapshot> snapshot = snapshots.latest(Long.MAX_VALUE);
@@ -87,11 +103,18 @@ public final class DataDirectory implements Closeable {
         long snapshotSequence = engine.lastSequence();
 
         long replayed = 0;
-        long end;
+        Terms terms = new Terms();
+        Position applied = snapshot.map(s -> new Position(snapshotSequence, s.logOffset())).orElse(Position.START);
+        Position end;
+        long latest = 0;
         long truncated;
         try (LogReader reader = LogReader.open(logFile())) {
-            while (reader.next()) {
-                if (reader.sequence() > snapshotSequence) {
+            for (long before = reader.offset(); reader.next(); before = reader.offset()) {
+                if (reader.begunTerm() > 0) {
+                    terms.begin(reader.begunTerm(), new Position(reader.sequence() - 1, before));
+                }
+                latest = Math.max(latest, reader.timestamp());
+                if (reader.sequence() > snapshotSequence && alone) {
                     engine.apply(reader.sequence(), reader.timestamp(), reader.command(), event -> {});
                     replayed++;
                 } else if (reader.sequence() == snapshotSequence
@@ -103,13 +126,14 @@ public final class DataDirectory implements Closeable {
                 throw new CorruptDataException("Command log ends at sequence " + reader.sequence()
                         + " but a snapshot exists for " + snapshotSequence + ": records are missing");
             }
-            end = reader.offset();
+            end = new Position(reader.sequence(), reader.offset());
             truncated = reader.incompleteBytes();
         }
-        CommandLog log = CommandLog.openAt(logFile(), end);
+        CommandLog log = CommandLog.openAt(logFile(), end.offset());
         double millis = (System.nanoTime() - started) / 1e6;
-        return new Recovered(engine, log, new Report(
-                snapshotSequence, engine.lastSequence(), replayed, truncated, end, millis, StateCodec.hash(engine)));
+        return new Recovered(engine, log, alone ? end : applied, end, terms, latest, new Report(
+                snapshotSequence, engine.lastSequence(), replayed, truncated, end.offset(), millis,
+                StateCodec.hash(engine)));
     }
 
     /**
@@ -132,6 +156,11 @@ public final class DataDirectory implements Closeable {
             snapshots.write(engine.lastSequence(), reader.offset(), StateCodec.write(engine));
         }
         return true;
+    }
+
+    /** Where a machine of a cluster remembers whom it voted for. */
+    public VoteFile votes() {
+        return new VoteFile(directory.resolve("vote"));
     }
 
     @Override

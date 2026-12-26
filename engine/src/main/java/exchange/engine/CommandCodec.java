@@ -1,5 +1,6 @@
 package exchange.engine;
 
+import exchange.engine.Command.BeginTerm;
 import exchange.engine.Command.CancelOrder;
 import exchange.engine.Command.CloseAccount;
 import exchange.engine.Command.ListInstrument;
@@ -22,6 +23,7 @@ public final class CommandCodec {
     private static final int PLACE_ORDER = 4;
     private static final int CANCEL_ORDER = 5;
     private static final int REOPEN = 6;
+    private static final int BEGIN_TERM = 7;
 
     private CommandCodec() {}
 
@@ -29,6 +31,7 @@ public final class CommandCodec {
         switch (command) {
             case ListInstrument c -> out.putByte(LIST_INSTRUMENT).putString(c.symbol()).putString(c.name())
                     .putLong(c.referencePrice()).putInt(c.bandBasisPoints()).putLong(c.auctionMillis());
+            case BeginTerm c -> out.putByte(BEGIN_TERM).putLong(c.term()).putInt(c.leader());
             case Reopen c -> out.putByte(REOPEN).putInt(c.instrument());
             case OpenAccount c -> {
                 out.putByte(OPEN_ACCOUNT).putByte(code(c.kind())).putString(c.name()).putLong(c.cash());
@@ -48,6 +51,7 @@ public final class CommandCodec {
         return switch (type) {
             case LIST_INSTRUMENT -> new ListInstrument(
                     BinaryWriter.getString(in), BinaryWriter.getString(in), in.getLong(), in.getInt(), in.getLong());
+            case BEGIN_TERM -> new BeginTerm(in.getLong(), in.getInt());
             case REOPEN -> new Reopen(in.getInt());
             case OPEN_ACCOUNT -> {
                 AccountKind kind = accountKind(in.get());
@@ -71,6 +75,11 @@ public final class CommandCodec {
             case CANCEL_ORDER -> new CancelOrder(in.getLong(), BinaryWriter.getUuid(in), in.getLong());
             default -> throw new IllegalArgumentException("Unknown command type " + type);
         };
+    }
+
+    /** The term, if the bytes that follow are a {@link BeginTerm}, or else 0. Consumes nothing. */
+    public static long begunTerm(ByteBuffer in) {
+        return in.get(in.position()) == BEGIN_TERM ? in.getLong(in.position() + 1) : 0;
     }
 
     // Explicit codes rather than ordinal(), so reordering an enum cannot change the meaning of old logs.

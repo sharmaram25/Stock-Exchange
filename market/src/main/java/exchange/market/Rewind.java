@@ -52,6 +52,7 @@ public final class Rewind {
             case null -> null;
             case Command.ListInstrument c ->
                     step("LIST", null, c.symbol(), null, null, 0, 0, 0, result);
+            case Command.BeginTerm c -> step("LEAD", "machine " + c.leader(), null, null, null, 0, 0, 0, result);
             case Command.Reopen c -> step("REOPEN", null, Market.LISTINGS.get(c.instrument()).symbol(),
                     null, null, 0, 0, 0, result);
             case Command.OpenAccount c ->

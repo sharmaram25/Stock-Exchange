@@ -42,6 +42,17 @@ final class Viewer {
         return outbox.isEmpty();
     }
 
+    /** Ends the connection from this side. */
+    void leave() {
+        Thread.startVirtualThread(() -> {
+            try {
+                session.close(CloseStatus.SERVICE_RESTARTED);
+            } catch (IOException | IllegalStateException e) {
+                // Gone already.
+            }
+        });
+    }
+
     void close() {
         sender.interrupt();
     }

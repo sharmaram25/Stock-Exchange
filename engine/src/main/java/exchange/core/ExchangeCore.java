@@ -6,12 +6,21 @@ import exchange.engine.Event;
 import exchange.engine.Result;
 import exchange.log.CommandLog;
 import exchange.log.DataDirectory;
-import exchange.replica.Replicator;
+import exchange.log.LogStore;
+import exchange.log.Position;
+import exchange.raft.Message;
+import exchange.raft.Raft;
+import exchange.raft.Replica;
+import exchange.raft.TcpNetwork;
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Random;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -19,6 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * Owns the engine and the only thread allowed to touch it. That thread takes whatever has queued up,
@@ -53,13 +63,18 @@ public final class ExchangeCore implements AutoCloseable {
     }
 
     /**
-     * @param port     where a standby may connect; 0 picks a free one
-     * @param required answer nothing that a standby has not confirmed
+     * The other machines of a cluster.
+     *
+     * @param self           this machine's number; each machine has a different one, from 1
+     * @param port           where the others reach this one
+     * @param others         where to reach them, by number
+     * @param electionMillis how long the leader may be silent before the others replace it
      */
-    public record ReplicaSettings(int port, boolean required) {}
-
-    /** The end of the durable part of the log. */
-    public record Position(long sequence, long offset) {}
+    public record Cluster(int self, int port, Map<Integer, Supplier<InetSocketAddress>> others, int electionMillis) {
+        public Cluster {
+            others = Map.copyOf(others);
+        }
+    }
 
     private sealed interface Work {
         CompletableFuture<?> future();
@@ -78,17 +93,27 @@ public final class ExchangeCore implements AutoCloseable {
     }
 
     private static final long CLOSE_PATIENCE_NANOS = TimeUnit.SECONDS.toNanos(2);
+    private static final long STATUS_MILLIS = 50;
+    private static final int HEARTBEATS_PER_ELECTION = 8;
+    /** Commands logged here that a majority has not confirmed. More than this and new ones are refused. */
+    private static final int MOST_WAITING = 1 << 16;
+    private static final int BLOCK_BYTES = 1 << 18;
+    private static final int INBOX = 1 << 10;
     private static final long DISK_CHECK_NANOS = TimeUnit.SECONDS.toNanos(5);
 
+    /** Only gets the writer to look at its messages. */
+    private static final Query<Void> WAKE = new Query<>(engine -> null, new CompletableFuture<>());
+
     private final Config config;
-    private final EventSink sink;
     private final BatchMeter meter;
     private final DataDirectory data;
     private final CommandLog log;
-    private final Engine engine;
+    private final Replica replica;
+    private final Cluster cluster;
+    private final TcpNetwork network;
     private final DataDirectory.Report recovery;
-    private final Replicator replicator;
     private final ArrayBlockingQueue<Work> queue;
+    private final ArrayBlockingQueue<Message> messages = new ArrayBlockingQueue<>(INBOX);
     private final Thread writer;
     private final AtomicBoolean snapshotRunning = new AtomicBoolean();
 
@@ -96,24 +121,37 @@ public final class ExchangeCore implements AutoCloseable {
     private volatile boolean stopped;
     private volatile boolean diskLow;
     private volatile Position durable;
+    private volatile ClusterStatus status;
     private volatile long snapshotNeededFrom = Long.MAX_VALUE;
     private long lastSnapshot;
     private long nextDiskCheck = System.nanoTime();
+    private long nextStatus;
+    private int commandsInBatch;
 
-    private ExchangeCore(Config config, EventSink sink, DataDirectory data, ReplicaSettings replica, BatchMeter meter)
+    private ExchangeCore(Config config, EventSink sink, DataDirectory data, Cluster cluster, BatchMeter meter)
             throws IOException {
         this.config = config;
-        this.sink = sink;
-        this.meter = meter;
         this.data = data;
-        DataDirectory.Recovered recovered = data.recover();
-        this.engine = recovered.engine();
+        this.cluster = cluster;
+        this.meter = meter;
+        this.queue = new ArrayBlockingQueue<>(config.queueCapacity()); // before the network, which fills it
+        DataDirectory.Recovered recovered = data.recover(cluster == null);
         this.log = recovered.log();
         this.recovery = recovered.report();
-        this.replicator = replica == null
-                ? null : Replicator.listen(replica.port(), data.logFile(), log.durableOffset(), replica.required());
-        this.queue = new ArrayBlockingQueue<>(config.queueCapacity());
-        this.durable = new Position(engine.lastSequence(), log.durableOffset());
+        this.durable = recovered.applied();
+        this.network = cluster == null
+                ? null : new TcpNetwork(cluster.self(), cluster.port(), cluster.others(), this::receive);
+        Raft.Settings settings = cluster == null ? Raft.Settings.ALONE : new Raft.Settings(
+                cluster.self(), cluster.others().keySet().stream().sorted().toList(), cluster.electionMillis(),
+                cluster.electionMillis() / HEARTBEATS_PER_ELECTION, BLOCK_BYTES);
+        Raft raft = new Raft(settings, new TimedLog(), recovered.end(), recovered.terms(),
+                recovered.applied().offset(), recovered.latest(), data.votes(), network, new Random(), millis());
+        this.replica = new Replica(raft, recovered.engine(), log, recovered.applied(),
+                (sequence, timestamp, events) -> {
+                    durable = replica().applied(); // before anyone hears of the command
+                    sink.accept(sequence, timestamp, events);
+                });
+        updateStatus(millis());
         this.lastSnapshot = recovery.snapshotSequence();
         this.diskLow = Files.getFileStore(config.directory()).getUsableSpace() < config.minFreeBytes();
         this.writer = Thread.ofPlatform().name("exchange-writer").unstarted(this::run);
@@ -121,21 +159,32 @@ public final class ExchangeCore implements AutoCloseable {
 
     /** Recovers from the directory's log and starts accepting commands. */
     public static ExchangeCore start(Config config, EventSink sink) throws IOException {
-        return start(config, sink, null, (commands, syncNanos, confirmNanos) -> {});
+        return start(config, sink, null, BatchMeter.NONE);
     }
 
-    /** As above, and also sends the log to a standby, unless {@code replica} is null. */
-    public static ExchangeCore start(Config config, EventSink sink, ReplicaSettings replica, BatchMeter meter)
+    /**
+     * As above, on one machine of a cluster unless {@code cluster} is null. In a cluster, only the leader
+     * accepts commands, and only once {@link #status()} says that this machine is it.
+     */
+    public static ExchangeCore start(Config config, EventSink sink, Cluster cluster, BatchMeter meter)
             throws IOException {
         DataDirectory data = DataDirectory.open(config.directory());
         try {
-            ExchangeCore core = new ExchangeCore(config, sink, data, replica, meter);
+            ExchangeCore core = new ExchangeCore(config, sink, data, cluster, meter);
             core.writer.start();
             return core;
         } catch (IOException | RuntimeException e) {
             data.close();
             throw e;
         }
+    }
+
+    private Replica replica() {
+        return replica;
+    }
+
+    private static long millis() {
+        return System.nanoTime() / 1_000_000;
     }
 
     /**
@@ -148,12 +197,15 @@ public final class ExchangeCore implements AutoCloseable {
         if (diskLow) {
             throw new ExchangeUnavailableException("The exchange is out of storage and is not accepting commands.");
         }
+        if (!status.leads()) {
+            throw notLeading();
+        }
         return enqueue(new Execute(command, new CompletableFuture<>())).future();
     }
 
     /**
-     * Runs a read-only function on the writer thread, after everything queued before it. The state it sees
-     * always matches {@link #durable()}: nothing is logged but not yet applied.
+     * Runs a read-only function on the writer thread. The state it sees always matches {@link #durable()}.
+     * In a cluster that is this machine's copy, which may be a moment behind the leader's.
      */
     public <T> CompletableFuture<T> query(Function<Engine, T> question) {
         return enqueue(new Query<>(question, new CompletableFuture<>())).future();
@@ -164,7 +216,7 @@ public final class ExchangeCore implements AutoCloseable {
             throw new ExchangeUnavailableException("The exchange is shutting down.");
         }
         if (!queue.offer(work)) {
-            throw new ExchangeUnavailableException("The exchange is busy. Please try again.");
+            throw busy();
         }
         if (stopped) {
             abandonQueue(); // the writer may have left before seeing this
@@ -176,12 +228,17 @@ public final class ExchangeCore implements AutoCloseable {
         return recovery;
     }
 
-    /** Null if this exchange was started without replication. */
-    public Replicator replicator() {
-        return replicator;
+    /** Null unless this is one machine of a cluster. */
+    public ClusterStatus cluster() {
+        return cluster == null ? null : status;
     }
 
-    /** Everything up to here is on disk and may be read from the log. */
+    /** Whether commands are accepted here. Always true without a cluster. */
+    public boolean leads() {
+        return status.leads();
+    }
+
+    /** Everything up to here is final, applied, and may be read from the log. */
     public Position durable() {
         return durable;
     }
@@ -205,14 +262,11 @@ public final class ExchangeCore implements AutoCloseable {
         List<Work> batch = new ArrayList<>(config.maxBatch());
         try {
             while (!stopping || !queue.isEmpty()) {
-                Work first = queue.poll(50, TimeUnit.MILLISECONDS);
-                if (first != null) {
-                    batch.add(first);
-                    queue.drainTo(batch, config.maxBatch() - 1);
-                    process(batch);
-                    batch.clear();
-                }
-                checkDisk();
+                round(batch);
+            }
+            for (long giveUp = System.nanoTime() + CLOSE_PATIENCE_NANOS;
+                    replica.waiting() > 0 && System.nanoTime() - giveUp < 0; ) {
+                round(batch);
             }
         } catch (Throwable problem) {
             stopping = true;
@@ -220,49 +274,141 @@ public final class ExchangeCore implements AutoCloseable {
             config.onFatal().accept(problem);
         } finally {
             stopped = true;
+            replica.giveUp();
             abandonQueue();
         }
     }
 
-    private void process(List<Work> batch) throws IOException {
-        long sequence = engine.lastSequence();
-        // The wall clock may step backwards; time inside the exchange must not.
-        long timestamp = Math.max(config.clock().getAsLong(), engine.lastTimestamp());
-        long next = sequence;
-        for (Work work : batch) {
-            if (work instanceof Execute execute) {
-                log.append(++next, timestamp, execute.command());
-            }
+    private void round(List<Work> batch) throws IOException, InterruptedException {
+        long patience = Math.clamp(replica.raft().nextTick(millis()) - millis(), 1, 50);
+        Work first = messages.isEmpty() && !replica.isBehind() ? queue.poll(patience, TimeUnit.MILLISECONDS) : queue.poll();
+        if (first != null) {
+            batch.add(first);
+            queue.drainTo(batch, config.maxBatch() - 1);
         }
-        if (next > sequence) {
-            long started = System.nanoTime();
-            log.sync();
-            long synced = System.nanoTime();
-            if (replicator != null) {
-                replicator.logged(log.durableOffset());
-                replicator.awaitConfirmed(log.durableOffset());
-            }
-            durable = new Position(next, log.durableOffset());
-            meter.batch((int) (next - sequence), synced - started, System.nanoTime() - synced);
-        }
+        process(batch);
+        batch.clear();
+        checkDisk();
+    }
 
+    private void process(List<Work> batch) throws IOException {
+        long now = millis();
+        for (int i = 0; i < INBOX && !messages.isEmpty(); i++) {
+            replica.receive(messages.poll(), now);
+        }
+        replica.tick(now);
+
+        int commands = 0;
+        long started = System.nanoTime();
+        long time = config.clock().getAsLong();
         for (Work work : batch) {
             if (work instanceof Execute execute) {
-                List<Event> events = new ArrayList<>();
-                Result result = engine.apply(++sequence, timestamp, execute.command(), events::add);
-                sink.accept(sequence, timestamp, events);
-                execute.future().complete(result);
+                if (!replica.leads()) {
+                    execute.future().completeExceptionally(notLeading());
+                } else if (replica.waiting() >= MOST_WAITING) {
+                    execute.future().completeExceptionally(busy());
+                } else {
+                    replica.propose(time, execute.command(), new Reply(execute.future(), commands++ == 0 ? started : 0));
+                }
             }
         }
+        commandsInBatch = commands;
+        replica.flush(now);
+
         // Queries go last, so the state they see is exactly the state the log would recover to.
         for (Work work : batch) {
             if (work instanceof Query<?> query) {
-                query.answer(engine);
+                query.answer(replica.engine());
             }
         }
-        if (sequence - lastSnapshot >= config.snapshotEvery()) {
+        updateStatus(now);
+        if (durable.sequence() - lastSnapshot >= config.snapshotEvery()) {
             snapshot();
         }
+    }
+
+    /** @param since when the batch was logged, for the first command in it, or else 0 */
+    private final class Reply implements Replica.Answer {
+        private final CompletableFuture<Result> future;
+        private final long since;
+
+        Reply(CompletableFuture<Result> future, long since) {
+            this.future = future;
+            this.since = since;
+        }
+
+        @Override
+        public void result(Result result) {
+            if (since != 0) {
+                meter.answered(System.nanoTime() - since);
+            }
+            future.complete(result);
+        }
+
+        @Override
+        public void unknown() {
+            future.completeExceptionally(new ExchangeUnavailableException(
+                    "This machine stopped being the leader. Send the same command again to learn what happened."));
+        }
+    }
+
+    /** Measures the fsyncs. */
+    private final class TimedLog implements LogStore {
+        @Override
+        public void sync() throws IOException {
+            long started = System.nanoTime();
+            log.sync();
+            meter.synced(commandsInBatch, System.nanoTime() - started);
+        }
+
+        @Override
+        public long size() {
+            return log.size();
+        }
+
+        @Override
+        public int read(ByteBuffer into, long position) throws IOException {
+            return log.read(into, position);
+        }
+
+        @Override
+        public void append(ByteBuffer records) throws IOException {
+            log.append(records);
+        }
+
+        @Override
+        public void truncate(long size) throws IOException {
+            log.truncate(size);
+        }
+    }
+
+    /** Called by the network's threads. Waits when the writer is behind, which slows the sender down. */
+    private void receive(Message message) throws InterruptedException {
+        messages.put(message);
+        queue.offer(WAKE); // if there is no room, the writer is awake anyway
+    }
+
+    private void updateStatus(long now) {
+        Raft raft = replica.raft();
+        ClusterStatus before = status;
+        if (before != null && before.leads() == replica.leads() && before.term() == raft.term()
+                && before.leader() == raft.leader() && now < nextStatus) {
+            return;
+        }
+        nextStatus = now + STATUS_MILLIS;
+        long end = raft.written().offset();
+        status = new ClusterStatus(
+                cluster == null ? 1 : cluster.self(), raft.role(), replica.leads(), raft.term(), raft.leader(), end,
+                raft.peers(now).stream().map(peer -> new ClusterStatus.Other(
+                        peer.id(), peer.reachable(), peer.stored() == 0 ? -1 : end - peer.stored())).toList());
+    }
+
+    private static ExchangeUnavailableException notLeading() {
+        return new ExchangeUnavailableException("This machine is not the leader of the cluster.");
+    }
+
+    private static ExchangeUnavailableException busy() {
+        return new ExchangeUnavailableException("The exchange is busy. Please try again.");
     }
 
     /**
@@ -307,20 +453,16 @@ public final class ExchangeCore implements AutoCloseable {
     public void close() throws IOException {
         stopping = true;
         boolean interrupted = false;
-        long patience = System.nanoTime() + CLOSE_PATIENCE_NANOS;
         while (writer.isAlive() || snapshotRunning.get()) {
             try {
                 writer.join(10);
-                if (replicator != null && (!writer.isAlive() || System.nanoTime() - patience > 0)) {
-                    replicator.close(); // last, so the standby gets everything; or it is what we are waiting for
-                }
                 Thread.sleep(1);
             } catch (InterruptedException e) {
                 interrupted = true;
             }
         }
-        if (replicator != null) {
-            replicator.close();
+        if (network != null) {
+            network.close(); // after the writer, so the others still get its last records
         }
         log.close();
         data.close();

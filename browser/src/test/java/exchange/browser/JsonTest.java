@@ -24,7 +24,7 @@ class JsonTest {
 
     @Test
     void sameAsTheServersLibrary() {
-        same(new Messages.Snapshot("snapshot", 7, "p", REPORT, List.of(BOOK), List.of(TRADE)), Json::of);
+        same(new Messages.Snapshot("snapshot", 7, "p", 2, 5, REPORT, List.of(BOOK), List.of(TRADE)), Json::of);
         same(new Messages.Update("update", 6, 7, List.of(CHANGE, CHANGE), List.of(TRADE), List.of(HALT)), Json::of);
         same(new Messages.Book(0, "A", "B", 1, 2, List.of(), List.of(), HALT), Json::of);
         same(new Messages.Heartbeat("heartbeat", 7), Json::of);

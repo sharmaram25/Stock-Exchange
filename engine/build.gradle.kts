@@ -22,3 +22,10 @@ jmh {
     providers.gradleProperty("only").orNull?.let { includes = listOf(it) }
     providers.gradleProperty("prof").orNull?.let { profilers = listOf(it) }
 }
+
+// ./gradlew :engine:test --tests '*ClusterSimulationTest' -Pseeds=100000, or -Pseed=... to repeat one run
+tasks.test {
+    listOf("seed", "seeds").forEach { name ->
+        providers.gradleProperty(name).orNull?.let { systemProperty(name, it) }
+    }
+}
