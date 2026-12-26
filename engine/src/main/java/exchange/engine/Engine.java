@@ -375,6 +375,12 @@ public final class Engine {
         return account == null ? null : View.of(account, instruments.size());
     }
 
+    /** Null if there is no such account. */
+    public AccountKind accountKind(long id) {
+        Account account = accounts.get(id);
+        return account == null ? null : account.kind;
+    }
+
     public List<View.Account> accounts() {
         return accounts.values().stream().map(a -> View.of(a, instruments.size())).toList();
     }

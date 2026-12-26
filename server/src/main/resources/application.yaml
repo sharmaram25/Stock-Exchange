@@ -1,0 +1,45 @@
+spring:
+  application.name: exchange
+  threads.virtual.enabled: true
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/exchange}
+    username: ${DATABASE_USER:exchange}
+    password: ${DATABASE_PASSWORD:exchange}
+    hikari:
+      maximum-pool-size: 8
+      connection-timeout: 2000
+      # Start even when PostgreSQL is down; it only holds history.
+      initialization-fail-timeout: -1
+  jackson.deserialization:
+    fail-on-unknown-properties: true
+    accept-float-as-int: false
+  web.resources.cache.cachecontrol.max-age: 0
+
+server:
+  port: ${PORT:8080}
+  # Set to "native" only behind a proxy that overwrites X-Forwarded-For.
+  forward-headers-strategy: ${FORWARD_HEADERS:none}
+  error.include-message: never
+  compression.enabled: true
+
+exchange:
+  data-directory: ${DATA_DIRECTORY:data}
+  bots-enabled: true
+  secure-cookie: ${SECURE_COOKIE:false}
+  queue-capacity: 8192
+  snapshot-every: 50000
+  guest:
+    lifetime: 2h
+    cash: 10000000
+    shares: 100
+    max-commands: 1000
+    max-active: 300
+    joins-per-minute: 6
+    orders-per-second: 10
+  crash:
+    enabled: true
+    cooldown: 60s
+
+logging.level:
+  root: warn
+  exchange: info
