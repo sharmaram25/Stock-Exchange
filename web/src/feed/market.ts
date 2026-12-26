@@ -17,6 +17,8 @@ export interface Book {
 export interface Market {
   sequence: number
   processId: string
+  /** The leader of the cluster, or 0 without one. */
+  machine: number
   recovery: Recovery
   books: readonly Book[]
   account: AccountMessage | null
@@ -36,6 +38,7 @@ export function apply(market: Market | null, message: Message): Market | 'gap' |
     return {
       sequence: message.sequence,
       processId: message.processId,
+      machine: message.machine,
       recovery: message.recovery,
       books: message.books.map((book) => ({
         ...book,

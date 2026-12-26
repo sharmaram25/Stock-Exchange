@@ -4,6 +4,7 @@ import { api, ApiError, type Session } from './api'
 import { Balances } from './components/Balances'
 import { BookPanel } from './components/BookPanel'
 import { Chart } from './components/Chart'
+import { Cluster } from './components/Cluster'
 import { CrashButton, CrashReport } from './components/Crash'
 import { TimeMachine } from './components/TimeMachine'
 import { Orders } from './components/Orders'
@@ -23,9 +24,11 @@ export function App() {
   const [selected, setSelected] = useState(0)
   const [picked, setPicked] = useState<Draft | null>(null)
 
+  // Asked again whenever someone else answers, and not before anyone does.
+  const processId = market?.processId
   useEffect(() => {
-    api.session().then((existing) => setSession(existing ?? null), () => {})
-  }, [])
+    if (processId) api.session().then((existing) => setSession(existing ?? null), () => {})
+  }, [processId])
 
   const ended = market?.accountClosed ?? false
   useEffect(() => {
@@ -66,7 +69,7 @@ export function App() {
   if (!market) {
     return (
       <main className="loading" aria-busy="true">
-        <p>{backend.edition === 'browser' ? 'Starting an exchange in your browser' : 'Connecting to the exchange'}</p>
+        <p>{backend.edition === 'browser' ? 'Starting three machines in your browser' : 'Connecting to the exchange'}</p>
       </main>
     )
   }
@@ -89,6 +92,7 @@ export function App() {
         <CrashButton ensureSession={async () => session !== null || join()} connected={connected} />
       </header>
 
+      <Cluster />
       {crash && <CrashReport crash={crash} onDismiss={() => feed.dismissCrash()} />}
 
       <main className="desk">
@@ -101,7 +105,7 @@ export function App() {
               setPicked(null)
             }}
           />
-          <UnderTheHood processId={market.processId} />
+          <UnderTheHood />
         </div>
         <Chart key={book.symbol} book={book} processId={market.processId} />
         <BookPanel

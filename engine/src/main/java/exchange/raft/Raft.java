@@ -376,14 +376,41 @@ public final class Raft {
             return;
         }
         if (trial) {
-            trial = false;
-            term++;
-            votedFor = settings.self();
-            votes.save(new Vote(term, votedFor));
-            campaign(term, now);
+            stand(now);
         } else {
             lead(now);
         }
+    }
+
+    /** Asks for votes at once, without waiting for a leader to be silent or for a trial. */
+    public void stand(long now) throws IOException {
+        if (role == Role.LEADER) {
+            return;
+        }
+        role = Role.CANDIDATE;
+        leader = 0;
+        answerDue = false; // it would claim to have accepted something in the new term
+        trial = false;
+        term++;
+        votedFor = settings.self();
+        votes.save(new Vote(term, votedFor));
+        campaign(term, now);
+    }
+
+    /**
+     * Asks a machine that has the whole log to take over, so that nobody has to wait until this one is
+     * missed. This machine leads until the new one is elected.
+     *
+     * @return false if this machine does not lead or no other is ready
+     */
+    public boolean handOver(long now) {
+        for (Peer peer : peers) {
+            if (peer.stored == written.offset() && isReachable(peer, now)) {
+                network.send(peer.id, new Message.TakeOver(settings.self(), term));
+                return true;
+            }
+        }
+        return false;
     }
 
     private void lead(long now) throws IOException {
@@ -433,6 +460,11 @@ public final class Raft {
             case Message.Append append -> append(append, now);
             case Message.Accepted accepted -> accepted(accepted, now);
             case Message.Rejected rejected -> rejected(rejected, now);
+            case Message.TakeOver order -> {
+                if (order.term() == term) {
+                    stand(now);
+                }
+            }
         }
     }
 

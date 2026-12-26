@@ -78,11 +78,28 @@ dialog .actions .quiet { padding: 6px 12px; }
 .crash-report h2 { font-size: 18px; max-width: 200px; }
 .crash-report dl { display: grid; gap: 2px; }
 .crash-report dl div { display: flex; flex-wrap: wrap; gap: 0 16px; }
-.crash-report dt { color: var(--muted); min-width: 108px; }
+.crash-report dt { color: var(--muted); min-width: 128px; }
 .crash-report dd { min-width: 116px; }
 .crash-report p { grid-column: 2; color: var(--muted); max-width: 90ch; }
 .crash-report .quiet { grid-column: 3; grid-row: 1; }
 .crash-report[data-result='mismatch'] h2 { color: var(--bad); }
+
+/* ---- cluster */
+.cluster { display: grid; grid-template-columns: 208px minmax(0, 1fr) minmax(0, 540px); border-bottom: 1px solid var(--rule); }
+.cluster-head { padding: 8px 12px 8px 16px; display: grid; gap: 2px; align-content: start; justify-items: start; border-right: 1px solid var(--rule); }
+.cluster-head p { color: var(--muted); }
+.cluster-head p[data-healthy='false'] { color: var(--bad); font-weight: 600; }
+.machines { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); list-style: none; padding: 0; }
+.machines li { padding: 8px 12px; border-right: 1px solid var(--rule); border-top: 3px solid transparent; }
+.machines li[data-state='leader'] { background: var(--pressed); border-top-color: var(--ink); }
+.machines li[data-state='down'] { color: var(--muted); }
+.machines li[data-state='down'] .who, .machines li[data-state='cut'] .who { color: var(--bad); }
+.machines .progress { color: var(--muted); }
+.tamper { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
+.events ol { list-style: none; padding: 0; }
+.events { padding: 6px 12px; height: 88px; overflow: auto; color: var(--muted); }
+.events li:first-child { color: var(--ink); }
+.events time { margin-right: 6px; }
 
 /* ---- desk */
 .desk {
@@ -227,6 +244,8 @@ thead th { position: sticky; top: 0; background: var(--page); z-index: 1; }
   }
   .left { flex-direction: column; overflow: visible; }
   .hood { display: none; }
+  .cluster { grid-template-columns: 190px minmax(0, 1fr); }
+  .cluster .events { grid-column: 1 / -1; height: 52px; border-top: 1px solid var(--rule); }
   .instruments { display: flex; overflow-x: auto; border-bottom: 1px solid var(--rule); }
   .instruments button { flex: 1 0 150px; border-bottom: 0; border-right: 1px solid var(--rule); padding-left: 12px; }
 }
@@ -241,6 +260,15 @@ thead th { position: sticky; top: 0; background: var(--page); z-index: 1; }
   .transport .position { width: 100%; margin: 0; }
   .notice { order: 4; width: 100%; text-align: center; }
   .top .crash { margin-left: auto; padding: 9px 12px; }
+  .cluster { grid-template-columns: minmax(0, 1fr); }
+  .cluster-head { border-right: 0; grid-template-columns: 1fr auto; padding: 8px 12px; }
+  .cluster-head p { grid-column: 1; }
+  .cluster-head .quiet { grid-column: 2; grid-row: 1 / 3; align-self: center; padding: 8px 12px; }
+  .machines { border-top: 1px solid var(--rule); }
+  .machines li { padding: 6px 8px; }
+  .machines li:last-child { border-right: 0; }
+  .machines .who b { display: block; }
+  .tamper .quiet { padding: 8px 10px; }
   .crash-report { grid-template-columns: 1fr; }
   .crash-report > * { grid-column: 1 !important; grid-row: auto !important; max-width: none !important; }
   .crash-report .quiet { justify-self: start; padding: 8px 14px; }

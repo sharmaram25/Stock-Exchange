@@ -268,6 +268,12 @@ public final class ExchangeCore implements AutoCloseable {
                     replica.waiting() > 0 && System.nanoTime() - giveUp < 0; ) {
                 round(batch);
             }
+            // Others should not have to notice first that this machine is gone.
+            boolean asked = replica.raft().handOver(millis());
+            for (long giveUp = System.nanoTime() + CLOSE_PATIENCE_NANOS;
+                    asked && replica.raft().role() == Raft.Role.LEADER && System.nanoTime() - giveUp < 0; ) {
+                round(batch);
+            }
         } catch (Throwable problem) {
             stopping = true;
             batch.forEach(work -> work.future().completeExceptionally(problem));
@@ -444,7 +450,10 @@ public final class ExchangeCore implements AutoCloseable {
         }
     }
 
-    /** Finishes queued work and stops. Never needed for safety: being killed is equally fine. */
+    /**
+     * Finishes queued work, hands the leadership to another machine if there is one, and stops. Never needed
+     * for safety: being killed is equally fine.
+     */
     @Override
     public void close() throws IOException {
         stopping = true;

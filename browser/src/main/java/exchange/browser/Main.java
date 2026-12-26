@@ -89,6 +89,11 @@ public final class Main {
         return exchange.isBehind();
     }
 
+    @JSExport
+    public static void stand() throws IOException {
+        exchange.stand();
+    }
+
     /** Returns whether {@link #wake} should be called at once. */
     @JSExport
     public static boolean receive(Int8Array message) throws IOException {

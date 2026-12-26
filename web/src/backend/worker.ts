@@ -1,15 +1,21 @@
 import * as exchange from '#engine'
 import type { NewOrder } from '../api'
+import type { ClusterStatus } from '../cluster/cluster'
 
+/** From the page. A worker is one machine of the cluster. */
 export type Request =
-  | { kind: 'start'; file: string | null }
+  | { kind: 'start'; machine: number; machines: number; files: string }
+  | { kind: 'link'; to: number; port: MessagePort }
+  | { kind: 'cut'; off: boolean }
+  | { kind: 'stand' }
   | { kind: 'connect' }
   | { kind: 'pace'; hidden: boolean }
   | { kind: 'request'; id: number; method: string; path: string; body?: unknown; key?: string }
 
 export type Answer =
-  | { kind: 'ready'; file: string }
+  | { kind: 'ready' }
   | { kind: 'failed'; reason: string }
+  | { kind: 'status'; status: ClusterStatus }
   | { kind: 'message'; text: string }
   | { kind: 'reply'; id: number; status: number; text: string }
 
@@ -21,129 +27,141 @@ interface AccessHandle {
   flush(): void
 }
 
-/** Named after the log format, so that a browser with an older log starts a new one. */
-const MAIN_FILE = 'log-v2.bin'
-const LARGEST_LOG = 64 * 1024 * 1024
-const TICK = 350
-const TICK_HIDDEN = 5_000 // the screen expects a sign of life every 9 seconds
-const DAY = 24 * 60 * 60 * 1_000
+/** How long a leader may be silent. Workers of a busy browser can be late, so this is not as short as it could be. */
+const ELECTION = 800
+const WAKE = 25
+const TRADE = 350
+const TRADE_HIDDEN = 5_000 // the screen expects a sign of life every 9 seconds
+const OPEN_PATIENCE = 15_000
 
 const post = (answer: Answer) => self.postMessage(answer)
-let timer = 0
+const links = new Map<number, MessagePort>()
+let started = false
+let isCut = false
 let doomed = false
+let trading = 0
+let waking = 0
 
-/** Only one worker can hold a log. A second tab gets a market of its own instead of an error. */
-async function openLog(preferred: string | null): Promise<{ file: string; handle: AccessHandle }> {
-  const directory = await navigator.storage.getDirectory()
-  await removeOldLogs(directory)
-  const attempt = async (file: string) => {
-    const entry = await directory.getFileHandle(file, { create: true })
-    return (entry as unknown as { createSyncAccessHandle(): Promise<AccessHandle> }).createSyncAccessHandle()
-  }
-  const deadline = Date.now() + (preferred ? 15_000 : 1_500)
-  const file = preferred ?? MAIN_FILE
-  while (true) {
+/** A machine that was just killed may still hold its files for a moment. */
+async function open(directory: FileSystemDirectoryHandle, file: string) {
+  const entry = await directory.getFileHandle(file, { create: true })
+  for (const deadline = Date.now() + OPEN_PATIENCE; ;) {
     try {
-      return { file, handle: await attempt(file) }
-    } catch (error) {
-      if ((error as DOMException).name !== 'NoModificationAllowedError') throw error
-      if (Date.now() > deadline) {
-        const own = `log-v2-${crypto.randomUUID()}.bin`
-        return { file: own, handle: await attempt(own) }
+      const handle = await (entry as unknown as { createSyncAccessHandle(): Promise<AccessHandle> }).createSyncAccessHandle()
+      return {
+        size: () => handle.getSize(),
+        read(position: number, length: number) {
+          const bytes = new Int8Array(length)
+          return bytes.subarray(0, handle.read(bytes, { at: position }))
+        },
+        append(bytes: Int8Array) {
+          const written = handle.write(bytes, { at: handle.getSize() })
+          if (written !== bytes.length) throw new Error('The browser is out of storage')
+        },
+        truncate: (size: number) => handle.truncate(size),
+        flush: () => handle.flush(),
       }
-      await new Promise((resolve) => setTimeout(resolve, 40)) // a killed worker may still hold it for a moment
+    } catch (error) {
+      if ((error as DOMException).name !== 'NoModificationAllowedError' || Date.now() > deadline) throw error
+      await new Promise((resolve) => setTimeout(resolve, 40))
     }
   }
 }
 
-/** Logs in an older format, and those of second tabs that were closed long ago. */
-async function removeOldLogs(directory: FileSystemDirectoryHandle) {
-  for await (const [name, entry] of (directory as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle]> }).entries()) {
-    if (name === MAIN_FILE) continue
-    try {
-      if (!name.startsWith('log-v2') || Date.now() - (await entry.getFile()).lastModified > DAY) await directory.removeEntry(name)
-    } catch {
-      // In use.
-    }
-  }
-}
-
-async function start(preferred: string | null) {
-  const { file, handle } = await openLog(preferred)
-  if (handle.getSize() > LARGEST_LOG) handle.truncate(0)
-  exchange.start(
-    {
-      size: () => handle.getSize(),
-      read(position, length) {
-        const bytes = new Int8Array(length)
-        return bytes.subarray(0, handle.read(bytes, { at: position }))
-      },
-      append(bytes) {
-        const written = handle.write(bytes, { at: handle.getSize() })
-        if (written !== bytes.length) throw new Error('The browser is out of storage')
-      },
-      truncate: (size) => handle.truncate(size),
-      flush: () => handle.flush(),
+async function start(machine: number, machines: number, files: string) {
+  const directory = await navigator.storage.getDirectory()
+  const [log, votes] = await Promise.all([open(directory, `${files}-${machine}.log`), open(directory, `${files}-${machine}.votes`)])
+  exchange.start(log, votes, machine, machines, ELECTION, crypto.randomUUID().slice(0, 8), {
+    message: (text) => post({ kind: 'message', text }),
+    reply,
+    status: (text) => post({ kind: 'status', status: JSON.parse(text) as ClusterStatus }),
+    send(to, message) {
+      if (!isCut) links.get(to)?.postMessage(message, [message.buffer])
     },
-    crypto.randomUUID().slice(0, 8),
-    (text) => post({ kind: 'message', text }),
-  )
-  post({ kind: 'ready', file })
+  })
+  started = true
+  waking = self.setInterval(wake, WAKE)
+  post({ kind: 'ready' })
+}
+
+function wake() {
+  guard(() => {
+    if (exchange.wake()) self.setTimeout(wake, 0) // messages get their turn in between
+  })
+}
+
+function receive(message: Int8Array) {
+  if (!started || isCut) return
+  guard(() => {
+    if (exchange.receive(message)) self.setTimeout(wake, 0)
+  })
 }
 
 function pace(hidden: boolean) {
-  clearInterval(timer)
-  timer = self.setInterval(() => guard(exchange.tick), hidden ? TICK_HIDDEN : TICK)
+  clearInterval(trading)
+  trading = self.setInterval(() => guard(exchange.trade), hidden ? TRADE_HIDDEN : TRADE)
 }
 
 /** After an error nothing is certain any more, so stop, as the server does. */
 function guard(action: () => void) {
+  if (doomed) return
   try {
     action()
   } catch (error) {
-    clearInterval(timer)
+    stop()
     post({ kind: 'failed', reason: String(error) })
     throw error
   }
 }
 
-function route(method: string, path: string, body: unknown, key = ''): string {
+function stop() {
+  doomed = true
+  clearInterval(trading)
+  clearInterval(waking)
+}
+
+function reply(id: number, text: string) {
+  const { status, body } = JSON.parse(text) as { status: number; body: unknown }
+  post({ kind: 'reply', id, status, text: body === null ? '' : JSON.stringify(body) })
+}
+
+function route(id: number, method: string, path: string, body: unknown, key = '') {
   const url = new URL(path, 'http://local')
   const [, , resource, detail = ''] = url.pathname.split('/')
   switch (`${method} ${resource}`) {
-    case 'GET session': return exchange.session()
-    case 'POST session': return exchange.join()
-    case 'GET orders': return exchange.orders()
+    case 'GET session': return reply(id, exchange.session())
+    case 'POST session': return exchange.join(id)
+    case 'GET orders': return reply(id, exchange.orders())
     case 'POST orders': {
       const { symbol, side, type, price = 0, quantity } = body as NewOrder
-      return exchange.place(key, symbol, side, type, price, quantity)
+      return exchange.place(id, key, symbol, side, type, price, quantity)
     }
-    case 'DELETE orders': return exchange.cancel(key, Number(detail))
-    case 'GET candles': return exchange.candles(detail, Number(url.searchParams.get('seconds')))
-    case 'GET system': return exchange.system()
-    case 'GET moments': return exchange.moment(Number(detail), Number(url.searchParams.get('instrument')))
+    case 'DELETE orders': return exchange.cancel(id, key, Number(detail))
+    case 'GET candles': return reply(id, exchange.candles(detail, Number(url.searchParams.get('seconds'))))
+    case 'GET system': return reply(id, exchange.system())
+    case 'GET moments': return reply(id, exchange.moment(Number(detail), Number(url.searchParams.get('instrument'))))
     case 'POST crash':
-      // Nothing may happen after the hash is taken, or the comparison would be unfair.
-      doomed = true
-      clearInterval(timer)
       exchange.announceCrash()
-      return '{"status":202,"body":null}'
-    default: return '{"status":404,"body":{"code":"NOT_FOUND","message":"There is nothing here."}}'
+      return stop() // nothing may happen after the last words
+    default: return reply(id, '{"status":404,"body":{"code":"NOT_FOUND","message":"There is nothing here."}}')
   }
 }
 
 self.onmessage = ({ data }: MessageEvent<Request>) => {
   if (doomed) return
-  if (data.kind === 'start') {
-    start(data.file).catch((error: unknown) => post({ kind: 'failed', reason: String(error) }))
-  } else if (data.kind === 'connect') {
-    guard(exchange.connect)
-  } else if (data.kind === 'pace') {
-    pace(data.hidden)
-  } else {
-    guard(() => {
-      const { status, body } = JSON.parse(route(data.method, data.path, data.body, data.key)) as { status: number; body: unknown }
-      post({ kind: 'reply', id: data.id, status, text: body === null ? '' : JSON.stringify(body) })
-    })
+  switch (data.kind) {
+    case 'start':
+      start(data.machine, data.machines, data.files).catch((error: unknown) => post({ kind: 'failed', reason: String(error) }))
+      break
+    case 'link':
+      links.get(data.to)?.close()
+      links.set(data.to, data.port)
+      data.port.onmessage = (event: MessageEvent<Int8Array>) => receive(event.data)
+      break
+    case 'cut': isCut = data.off; break
+    case 'stand': guard(exchange.stand); break
+    case 'connect': guard(exchange.connect); break
+    case 'pace': pace(data.hidden); break
+    case 'request': guard(() => route(data.id, data.method, data.path, data.body, data.key))
   }
 }

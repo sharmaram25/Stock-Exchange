@@ -41,6 +41,9 @@ public sealed interface Message {
     /** The records did not fit. The list of terms tells the leader where the two logs part. */
     record Rejected(int from, long term, Position end, List<Terms.Start> terms) implements Message {}
 
+    /** The leader wants to stop, and asks a machine that has everything to be elected at once. */
+    record TakeOver(int from, long term) implements Message {}
+
     static byte[] encode(Message message) {
         BinaryWriter out = new BinaryWriter();
         switch (message) {
@@ -55,6 +58,7 @@ public sealed interface Message {
                 put(out.putByte(5).putInt(m.from).putLong(m.term), m.end).putInt(m.terms.size());
                 m.terms.forEach(start -> put(out.putLong(start.term()), start.before()));
             }
+            case TakeOver m -> out.putByte(6).putInt(m.from).putLong(m.term);
         }
         return out.toByteArray();
     }
@@ -78,6 +82,7 @@ public sealed interface Message {
                 }
                 yield new Rejected(from, term, end, terms);
             }
+            case 6 -> new TakeOver(from, term);
             default -> throw new IllegalArgumentException("Unknown message type " + type);
         };
     }

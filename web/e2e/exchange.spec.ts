@@ -9,10 +9,18 @@ async function join(page: Page) {
   await expect(page.getByRole('region', { name: 'Balances' })).toContainText('$100,000.00')
 }
 
-async function crash(page: Page) {
-  await page.getByRole('button', { name: 'Crash the exchange' }).click()
-  await page.getByRole('button', { name: 'Kill it' }).click()
-  await expect(page.getByRole('status').filter({ hasText: /^The (server process|engine) was killed$/ })).toBeVisible()
+async function kill(page: Page, how = /^Kill (it|the leader)$/) {
+  await expect(async () => { // a cluster refuses while another machine is still coming back
+    const dialog = page.getByRole('dialog')
+    if (!(await dialog.isVisible())) await page.getByRole('button', { name: 'Crash the exchange' }).click()
+    await dialog.getByRole('button', { name: how }).click()
+    await expect(page.getByRole('dialog')).toBeHidden({ timeout: 1_000 })
+  }).toPass({ intervals: [500], timeout: 30_000 })
+}
+
+async function crash(page: Page, how?: RegExp) {
+  await kill(page, how)
+  await expect(page.getByRole('status').filter({ hasText: /(was|were) killed$|nothing lost$/ })).toBeVisible()
 }
 
 const report = (page: Page) => page.getByRole('region', { name: 'Crash report' })
@@ -40,7 +48,7 @@ test('join, buy, crash, recover', async ({ page }) => {
   const before = await cash.textContent()
 
   await crash(page)
-  await expect(report(page)).toContainText('Recovered with nothing lost', { timeout: 40_000 })
+  await expect(report(page)).toContainText('with nothing lost', { timeout: 40_000 })
   const hashes = await report(page).locator('code').evaluateAll((codes) => codes.map((code) => code.getAttribute('title')))
   expect(hashes).toHaveLength(2)
   expect(hashes[0]).toMatch(/^[0-9a-f]{64}$/)
@@ -55,10 +63,11 @@ test('join, buy, crash, recover', async ({ page }) => {
 
 test('an order sent while the server is down runs exactly once', async ({ page }) => {
   await join(page)
-  await crash(page)
-  await expect(page.getByText('Reconnecting')).toBeVisible()
+  // Watched from before the kill, because another machine may take over within a second.
+  const noticed = Promise.all(['Reconnecting', 'Retrying safely'].map((text) => page.getByText(text).waitFor({ timeout: 40_000 })))
+  await kill(page)
   await page.getByRole('button', { name: 'Buy 10 NIMBLO' }).click()
-  await expect(page.getByText('Retrying safely')).toBeVisible()
+  await noticed
   await expect(page.getByText(/^Bought 10 at/)).toBeVisible({ timeout: 40_000 })
 
   await page.getByRole('button', { name: 'History' }).click()
@@ -89,13 +98,19 @@ test('the time machine rebuilds the past', async ({ page }) => {
 
   // Going away and coming back must give the very same state.
   const hash = () => dialog.locator('code').getAttribute('title')
+  const command = () => dialog.locator('.position b').textContent()
   const before = await hash()
+  const ours = await command()
   await expect(async () => { // ours may be the newest command until a bot sends the next one
     await dialog.getByRole('button', { name: 'Forward one' }).click()
-    await expect.poll(hash, { timeout: 300 }).not.toBe(before)
+    await expect.poll(command, { timeout: 300 }).not.toBe(ours)
   }).toPass({ timeout: 15_000 })
-  await dialog.getByRole('button', { name: 'Back one' }).click()
-  await expect.poll(hash).toBe(before)
+  expect(await hash()).not.toBe(before)
+  await expect(async () => { // a slow answer may have made that more than one step
+    if ((await command()) !== ours) await dialog.getByRole('button', { name: 'Back one' }).click()
+    await expect.poll(command, { timeout: 1_000 }).toBe(ours)
+  }).toPass({ timeout: 15_000 })
+  expect(await hash()).toBe(before)
 
   const scan = await new AxeBuilder({ page }).include('.time-machine').analyze()
   expect(scan.violations.map((violation) => violation.id)).toEqual([])
@@ -138,4 +153,63 @@ test('nothing overflows and there are no accessibility violations', async ({ pag
     expect(result.violations.map((violation) => [violation.id, violation.nodes.map((node) => node.html)])).toEqual([])
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
+
+const machineCards = (page: Page) => page.getByRole('region', { name: 'Cluster' }).getByRole('list').first().getByRole('listitem')
+
+test('another machine takes over', async ({ page }, { project }) => {
+  test.skip(project.name === 'phone', 'that one runs a single machine')
+  await join(page)
+  const cards = machineCards(page)
+  await expect(cards).toHaveCount(3)
+  const leaders = cards.filter({ hasText: 'Leader' })
+  await expect(leaders).toHaveCount(1)
+  const before = await leaders.locator('b').textContent()
+  await crash(page)
+  await expect(report(page)).toContainText(/✓ Machine \d took over with nothing lost/, { timeout: 40_000 })
+  await expect(leaders).toHaveCount(1)
+  expect(await leaders.locator('b').textContent()).not.toBe(before)
+  await expect(page.getByRole('log')).toContainText(`${before}, the leader, is gone.`)
+  await expect(cards.filter({ hasText: 'in sync' })).toHaveCount(2, { timeout: 40_000 }) // the killed one is back
+})
+
+test('the exchange survives what a visitor can do to it', async ({ page }, { project }) => {
+  test.skip(!project.name.startsWith('browser'), 'only there every machine belongs to the visitor')
+  await join(page)
+  const cluster = page.getByRole('region', { name: 'Cluster' })
+  const cards = machineCards(page)
+  const leaders = cards.filter({ hasText: 'Leader' })
+  const number = async () => (await leaders.locator('b').textContent())!.slice(-1)
+
+  // Cut off, the leader still runs, but the others stop listening to it.
+  const first = await number()
+  await cluster.getByRole('button', { name: `Cut off machine ${first}` }).click()
+  await expect(cluster.getByRole('button', { name: `Reconnect machine ${first}` })).toBeVisible()
+  await expect(leaders).toHaveCount(1, { timeout: 15_000 })
+  const second = await number()
+  expect(second).not.toBe(first)
+  await page.getByRole('button', { name: 'Buy 10 NIMBLO' }).click()
+  await expect(page.getByText(/^Bought 10 at/)).toBeVisible({ timeout: 15_000 })
+
+  // With one of three left nothing can be promised, so the order has to wait.
+  await cluster.getByRole('button', { name: `Kill machine ${second}` }).click()
+  await expect(cluster).toContainText('No majority')
+  await page.getByRole('button', { name: 'Buy 10 NIMBLO' }).click()
+  await expect(page.getByText('Retrying safely')).toBeVisible()
+  await cluster.getByRole('button', { name: `Reconnect machine ${first}` }).click()
+  await expect(page.getByText(/^Bought 10 at/)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('row', { name: /^NIMBLO/ }).filter({ hasText: '120' })).toBeVisible()
+
+  await cluster.getByRole('button', { name: `Start machine ${second}` }).click()
+  await expect(cards.filter({ hasText: 'in sync' })).toHaveCount(2, { timeout: 20_000 })
+  await cluster.getByRole('button', { name: 'Compare their states' }).click()
+  await expect(cluster).toContainText(/Machines 1, 2, 3 each worked out .* All got [0-9a-f]{16}\./, { timeout: 20_000 })
+
+  await crash(page, /^Kill all three$/)
+  await expect(report(page)).toContainText('Recovered with nothing lost', { timeout: 40_000 })
+  await expect(page.getByRole('row', { name: /^NIMBLO/ }).filter({ hasText: '120' })).toBeVisible()
+
+  // The logs are files, so the exchange is still there after leaving the page.
+  await page.reload()
+  await expect(page.getByRole('row', { name: /^NIMBLO/ }).filter({ hasText: '120' })).toBeVisible({ timeout: 20_000 })
 })

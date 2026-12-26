@@ -23,6 +23,7 @@ export function describe(step: Step | null): string {
   const who = step.who ? step.who[0]!.toUpperCase() + step.who.slice(1) : ''
   const order = `${step.side === 'BUY' ? 'buy' : 'sell'} ${formatCount(step.quantity)} ${step.symbol}`
   switch (step.kind) {
+    case 'LEAD': return `${who} was elected and leads from here on.`
     case 'LIST': return `${step.symbol} was listed.`
     case 'REOPEN': return `The pause in ${step.symbol} ended with an auction.`
     case 'OPEN': return `${who} joined.`

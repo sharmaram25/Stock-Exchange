@@ -1,4 +1,5 @@
 import { backend } from '#backend'
+import type { ClusterStatus } from './cluster/cluster'
 import type { BookMessage, LevelChange, Recovery, Side, Trade } from './feed/messages'
 
 export interface Session { account: number; expiresAt: number; cash: number; shares: number }
@@ -15,11 +16,13 @@ export interface Candle { time: number; open: number; high: number; low: number;
 export interface SystemStatus {
   processId: string; sequence: number; projectedSequence: number; queued: number; viewers: number
   recovery: Recovery; crashAvailableAt: number
+  /** Null without a cluster. */
+  cluster: ClusterStatus | null
 }
 
 /** What a past command asked for and what became of it. */
 export interface Step {
-  kind: 'LIST' | 'REOPEN' | 'OPEN' | 'CLOSE' | 'PLACE' | 'CANCEL'; who: string | null; symbol: string | null
+  kind: 'LEAD' | 'LIST' | 'REOPEN' | 'OPEN' | 'CLOSE' | 'PLACE' | 'CANCEL'; who: string | null; symbol: string | null
   side: Side | null; type: 'LIMIT' | 'MARKET' | null; price: number; quantity: number; order: number
   accepted: boolean; reason: string; filled: number; resting: number
 }
@@ -92,7 +95,8 @@ export const api = {
   pastOrders: () => request<PastOrder[]>('GET', '/api/orders'),
   candles: (symbol: string, seconds: number) =>
     request<Candle[]>('GET', `/api/candles/${symbol}?seconds=${seconds}`),
-  crash: () => request<void>('POST', '/api/crash'),
+  /** Only the browser edition can kill all machines at once. */
+  crash: (all: boolean) => request<void>('POST', '/api/crash', all ? { all } : undefined),
   moment: (sequence: number, instrument: number) =>
     request<Moment>('GET', `/api/moments/${sequence}?instrument=${instrument}`),
   system: () => request<SystemStatus>('GET', '/api/system'),

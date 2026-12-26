@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type Crash, recover, verdict } from './crash'
+import { type Crash, carryOn, verdict } from './crash'
 import { apply, estimate, ladder, type Market } from './market'
 import type { Recovery, SnapshotMessage, UpdateMessage } from './messages'
 
@@ -7,7 +7,7 @@ const recovery: Recovery = {
   snapshotSequence: 0, lastSequence: 10, replayed: 10, truncatedBytes: 0, logBytes: 1, millis: 5, hash: 'abc',
 }
 const snapshot: SnapshotMessage = {
-  type: 'snapshot', sequence: 10, processId: 'p1', recovery, trades: [],
+  type: 'snapshot', sequence: 10, processId: 'p1', machine: 0, term: 0, recovery, trades: [],
   books: [{
     instrument: 0, symbol: 'AAA', name: 'A', lastPrice: 100, openingPrice: 100,
     bids: [{ price: 98, quantity: 5, orders: 1 }, { price: 99, quantity: 1, orders: 1 }],
@@ -66,17 +66,28 @@ it('estimates a market order by walking the book', () => {
 })
 
 describe('crash comparison', () => {
-  const crash: Crash = { processId: 'p1', sequence: 10, hash: 'abc', at: 1_000, recovered: null }
+  const crash: Crash = {
+    processId: 'p1', machine: 0, all: false, sequence: 10, hash: 'abc', at: 1_000, next: null, now: null,
+  }
 
   it('waits for a different process', () => {
-    expect(recover(crash, snapshot, 2_000)).toBe(crash)
+    expect(carryOn(crash, snapshot, 2_000)).toBe(crash)
     expect(verdict(crash)).toBe('waiting')
   })
 
   it('matches only if both hash and sequence are the same', () => {
     const next = { ...snapshot, processId: 'p2' }
-    expect(verdict(recover(crash, next, 2_000)!)).toBe('match')
-    expect(verdict(recover({ ...crash, hash: 'abd' }, next, 2_000)!)).toBe('mismatch')
-    expect(verdict(recover({ ...crash, sequence: 11 }, next, 2_000)!)).toBe('mismatch')
+    expect(verdict(carryOn(crash, next, 2_000)!)).toBe('match')
+    expect(verdict(carryOn({ ...crash, hash: 'abd' }, next, 2_000)!)).toBe('mismatch')
+    expect(verdict(carryOn({ ...crash, sequence: 11 }, next, 2_000)!)).toBe('mismatch')
+  })
+
+  it('asks a new leader for the same command, whatever happened since', () => {
+    const next = { ...snapshot, processId: 'p2', machine: 2, term: 5, sequence: 12 }
+    const waiting = carryOn({ ...crash, machine: 1 }, next, 1_900)!
+    expect(waiting.next).toMatchObject({ machine: 2, term: 5, downMillis: 900 })
+    expect(verdict(waiting)).toBe('waiting')
+    expect(verdict({ ...waiting, now: { sequence: 10, hash: 'abc' } })).toBe('match')
+    expect(verdict({ ...waiting, now: { sequence: 10, hash: 'abd' } })).toBe('mismatch')
   })
 })

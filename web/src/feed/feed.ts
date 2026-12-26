@@ -1,7 +1,8 @@
 import { backend } from '#backend'
 import { useSyncExternalStore } from 'react'
 import type { Socket } from '../backend/backend'
-import { type Crash, recover } from './crash'
+import { api } from '../api'
+import { type Crash, carryOn } from './crash'
 import { apply, type Market } from './market'
 import type { Message } from './messages'
 
@@ -11,7 +12,7 @@ export interface FeedState {
   crash: Crash | null
 }
 
-const CRASH_KEY = 'crash'
+const CRASH_KEY = 'crash-v2'
 const SILENCE_LIMIT = 9_000 // the server sends something at least every 3 seconds
 
 /** Owns the WebSocket: reconnects by itself, and asks for a new snapshot whenever a message was missed. */
@@ -22,6 +23,7 @@ class Feed {
   private attempts = 0
   private resyncing = false
   private watchdog = 0
+  private crashingAll = false
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -35,6 +37,12 @@ class Feed {
   reconnect() {
     this.attempts = 0
     this.connect()
+  }
+
+  /** Kills the leader, or every machine. */
+  async crash(all: boolean) {
+    this.crashingAll = all
+    await api.crash(all)
   }
 
   dismissCrash() {
@@ -64,13 +72,14 @@ class Feed {
     if (message.type === 'snapshot') {
       this.attempts = 0
       this.resyncing = false
-      const crash = recover(this.state.crash, message, Date.now())
+      const crash = carryOn(this.state.crash, message, Date.now())
       if (crash !== this.state.crash) saveCrash(crash)
       this.set({ crash, connected: true })
+      if (crash?.next && !crash.now) void this.checkState(crash)
     } else if (message.type === 'crashing' && this.state.market) {
       const crash: Crash = {
-        processId: this.state.market.processId, sequence: message.sequence, hash: message.hash,
-        at: Date.now(), recovered: null,
+        processId: this.state.market.processId, machine: this.state.market.machine, all: this.crashingAll,
+        sequence: message.sequence, hash: message.hash, at: Date.now(), next: null, now: null,
       }
       saveCrash(crash)
       this.set({ crash })
@@ -83,6 +92,19 @@ class Feed {
       this.socket?.send('resync')
     } else if (market !== this.state.market) {
       this.set({ market })
+    }
+  }
+
+  /** A new leader never was in the state from before the crash alone, but it can work it out from its log. */
+  private async checkState(crash: Crash) {
+    try {
+      const { sequence, hash } = await api.moment(crash.sequence, 0)
+      if (this.state.crash?.at !== crash.at) return
+      const checked = { ...this.state.crash, now: { sequence, hash } }
+      saveCrash(checked)
+      this.set({ crash: checked })
+    } catch {
+      window.setTimeout(() => this.state.crash?.at === crash.at && !this.state.crash.now && this.checkState(crash), 1_000)
     }
   }
 

@@ -9,5 +9,6 @@ export const backend: Backend = {
     const response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
     return { status: response.status, text: await response.text() }
   },
+  cluster: null,
   open: () => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`) as Socket,
 }

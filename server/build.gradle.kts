@@ -37,14 +37,17 @@ tasks.register("fetchDependencies") {
     doLast { libraries.get().files }
 }
 
-tasks.register<JavaExec>("demo") {
-    description = "Runs the whole exchange on http://localhost:8080 with no Docker or PostgreSQL installed."
+fun demo(name: String, about: String, vararg defaults: String) = tasks.register<JavaExec>(name) {
+    description = about
     group = "application"
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "exchange.server.Demo"
     workingDir = rootDir
+    args(*defaults)
     javaLauncher = javaToolchains.launcherFor(java.toolchain)
 }
+demo("demo", "Runs the whole exchange on http://localhost:8080 with no Docker or PostgreSQL installed.")
+demo("demoCluster", "The same with three machines that replace each other.", "8080", "0s", "3")
 
 fun benchmark(name: String, main: String, about: String) = tasks.register<JavaExec>(name) {
     description = about

@@ -15,6 +15,7 @@ group('a past command in words', () => {
     expect(describe({ ...step, who: 'you', side: 'SELL', type: 'MARKET' }))
       .toBe('You sent an order to sell 1,200 NIMBLO at the best price.')
     expect(describe({ ...step, kind: 'CANCEL', who: 'a guest' })).toBe('A guest asked to cancel order 7.')
+    expect(describe({ ...step, kind: 'LEAD', who: 'machine 2' })).toBe('Machine 2 was elected and leads from here on.')
     expect(describe(null)).toBe('The oldest moment available.')
   })
 

@@ -134,6 +134,12 @@ final class LocalExchange {
         settle();
     }
 
+    /** Tries to become the leader at once, which saves the wait when all machines have just started. */
+    void stand() throws IOException {
+        replica.raft().stand(timer.getAsLong());
+        settle();
+    }
+
     /** A message from another machine. */
     void receive(byte[] message) throws IOException {
         replica.receive(Message.decode(message), timer.getAsLong());
@@ -202,12 +208,7 @@ final class LocalExchange {
     /** Prepares what is missing, which takes a round of agreement each time, and then opens. */
     private void openMarket() throws IOException {
         long now = clock.getAsLong();
-        guest = -1;
-        for (View.Account account : engine.accounts()) {
-            if (account.kind() == AccountKind.GUEST) {
-                guest = account.id();
-            }
-        }
+        guest = findGuest();
         List<Command> missing = Market.opening(engine.instruments(), engine.accounts());
         boolean fresh = engine.lastTimestamp() == 0;
         missing.forEach(command -> propose(fresh ? now - PAST_MILLIS : now, command));
@@ -226,6 +227,16 @@ final class LocalExchange {
         }
         view = new MarketView(MarketView.Seed.of(engine), null);
         open = true;
+    }
+
+    private long findGuest() {
+        long found = -1;
+        for (View.Account account : engine.accounts()) {
+            if (account.kind() == AccountKind.GUEST) {
+                found = account.id();
+            }
+        }
+        return found;
     }
 
     /**
@@ -432,7 +443,7 @@ final class LocalExchange {
         long latest = engine.lastSequence();
         long wanted = Math.max(0, Math.min(latest, sequence));
         return reply(200, Json.of(Rewind.describe(timeMachine.at(wanted, replica.applied().offset()), instrument,
-                guest, timeMachine.earliest(), latest)));
+                findGuest(), timeMachine.earliest(), latest)));
     }
 
     /** Announces the state hash. The page then kills this machine without any further warning. */

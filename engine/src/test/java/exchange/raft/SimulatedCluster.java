@@ -57,6 +57,7 @@ final class SimulatedCluster {
         long lostMessages;
         long unknownAnswers;
         long snapshots;
+        long handOvers;
 
         void add(Statistics other) {
             answers += other.answers;
@@ -70,13 +71,14 @@ final class SimulatedCluster {
             lostMessages += other.lostMessages;
             unknownAnswers += other.unknownAnswers;
             snapshots += other.snapshots;
+            handOvers += other.handOvers;
         }
 
         @Override
         public String toString() {
-            return "%d answers, %d retries, %d terms with a leader, %d crashes (%d inside a disk operation), %d torn writes, %d rollbacks, %d partitions, %d lost messages, %d unknown answers, %d snapshots"
+            return "%d answers, %d retries, %d terms with a leader, %d crashes (%d inside a disk operation), %d torn writes, %d rollbacks, %d partitions, %d lost messages, %d unknown answers, %d snapshots, %d handovers"
                     .formatted(answers, retries, elections, crashes, crashesInside, tornWrites, rollbacks, partitions,
-                            lostMessages, unknownAnswers, snapshots);
+                            lostMessages, unknownAnswers, snapshots, handOvers);
         }
     }
 
@@ -172,6 +174,9 @@ final class SimulatedCluster {
                 }
                 replica.flush(now());
                 check(this);
+                if (!calm && random.nextInt(500) == 0 && replica.raft().handOver(now())) {
+                    statistics.handOvers++;
+                }
                 if (random.nextInt(snapshotEvery) == 0) {
                     snapshot = StateCodec.write(replica.engine());
                     snapshotAt = replica.applied();
