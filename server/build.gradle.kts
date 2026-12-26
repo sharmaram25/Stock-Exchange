@@ -29,6 +29,12 @@ tasks.bootJar {
     from("../web/dist") { into("BOOT-INF/classes/static") }
 }
 
+tasks.register("fetchDependencies") {
+    description = "Downloads everything the server is built from. The Docker build retries this step on its own."
+    val libraries = sourceSets.main.map { it.compileClasspath + it.runtimeClasspath }
+    doLast { libraries.get().files }
+}
+
 tasks.register<JavaExec>("demo") {
     description = "Runs the whole exchange on http://localhost:8080 with no Docker or PostgreSQL installed."
     group = "application"

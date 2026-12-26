@@ -9,10 +9,17 @@ FROM eclipse-temurin:25-jdk AS server
 WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle/ gradle/
+COPY engine/build.gradle.kts engine/
+COPY server/build.gradle.kts server/
+# Downloading is a step of its own, so it can be retried and is reused when only source files change.
+RUN for wait in 15 45 90 0; do \
+        ./gradlew -q :server:fetchDependencies --no-daemon && exit 0; \
+        echo "Download failed, next try in $wait s"; sleep $wait; \
+    done; exit 1
 COPY engine/ engine/
 COPY server/ server/
 COPY --from=web /web/dist web/dist
-RUN ./gradlew -q :server:bootJar --no-daemon
+RUN ./gradlew -q :server:bootJar --no-daemon --offline
 RUN java -Djarmode=tools -jar server/build/libs/exchange.jar extract --destination /app
 
 FROM eclipse-temurin:25-jre
