@@ -13,6 +13,7 @@ subprojects {
         }
         tasks.withType<Test>().configureEach {
             useJUnitPlatform()
+            maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
             testLogging {
                 events("failed")
                 exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

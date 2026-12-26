@@ -1,0 +1,157 @@
+package exchange.log;
+
+import exchange.engine.Command;
+import exchange.engine.CommandCodec;
+import java.io.Closeable;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+
+/**
+ * Reads and verifies records in order. A record that the file ends in the middle of is reported through
+ * {@link #incompleteBytes()}; any other problem throws {@link CorruptDataException}.
+ */
+public final class LogReader implements Closeable {
+    private final FileChannel channel;
+    private ByteBuffer buffer = ByteBuffer.allocate(1 << 18).limit(0);
+    private long offset;
+    private long sequence;
+    private long limit = Long.MAX_VALUE;
+    private long incompleteBytes;
+    private long timestamp;
+    private ByteBuffer payload;
+
+    private LogReader(FileChannel channel, long offset, long sequence) {
+        this.channel = channel;
+        this.offset = offset;
+        this.sequence = sequence;
+    }
+
+    /** Opens the log at its first record. */
+    public static LogReader open(Path file) throws IOException {
+        return openAt(file, LogFormat.FILE_HEADER, 0);
+    }
+
+    /** Opens the log at a known record boundary, just after the record with sequence {@code after}. */
+    public static LogReader openAt(Path file, long offset, long after) throws IOException {
+        FileChannel channel = FileChannel.open(file, StandardOpenOption.READ);
+        try {
+            return over(channel, offset, after);
+        } catch (IOException e) {
+            channel.close();
+            throw e;
+        }
+    }
+
+    static LogReader over(FileChannel channel, long offset, long after) throws IOException {
+        ByteBuffer header = ByteBuffer.allocate(LogFormat.FILE_HEADER);
+        while (header.hasRemaining() && channel.read(header, header.position()) >= 0) {}
+        header.flip();
+        if (header.remaining() < LogFormat.FILE_HEADER
+                || header.getInt() != LogFormat.MAGIC
+                || header.getInt() != LogFormat.VERSION) {
+            throw new CorruptDataException("Not a version " + LogFormat.VERSION + " command log");
+        }
+        return new LogReader(channel, offset, after);
+    }
+
+    /**
+     * Treats this offset as the end of the file for now. A reader following a live log uses it to stay
+     * within the part that is known to be on disk.
+     */
+    public void limit(long offset) {
+        limit = offset;
+    }
+
+    /** Moves to the next record. Returns false at the end of the file, or at the limit. */
+    public boolean next() throws IOException {
+        if (!fill(LogFormat.HEADER)) {
+            incompleteBytes = buffer.remaining();
+            return false;
+        }
+        int start = buffer.position();
+        int length = buffer.getInt(start);
+        long recordSequence = buffer.getLong(start + 4);
+        if (LogFormat.crc(buffer.slice(start, 12)) != buffer.getInt(start + 12)) {
+            throw corrupt("header checksum does not match");
+        }
+        if (length < 0 || length > LogFormat.MAX_PAYLOAD) {
+            throw corrupt("impossible length " + length);
+        }
+        if (recordSequence != sequence + 1) {
+            throw corrupt("expected sequence " + (sequence + 1) + " but found " + recordSequence);
+        }
+        int total = LogFormat.HEADER + length + LogFormat.TRAILER;
+        if (!fill(total)) {
+            incompleteBytes = buffer.remaining();
+            return false;
+        }
+        start = buffer.position(); // fill may have moved the data
+        int body = LogFormat.HEADER + length;
+        if (LogFormat.crc(buffer.slice(start, body)) != buffer.getInt(start + body)) {
+            throw corrupt("record checksum does not match");
+        }
+        payload = buffer.slice(start + LogFormat.HEADER, length);
+        timestamp = payload.getLong();
+        buffer.position(start + total);
+        sequence = recordSequence;
+        offset += total;
+        return true;
+    }
+
+    public long sequence() {
+        return sequence;
+    }
+
+    public long timestamp() {
+        return timestamp;
+    }
+
+    /** Decodes the current record. Call at most once per record, before the next {@link #next()}. */
+    public Command command() {
+        return CommandCodec.read(payload);
+    }
+
+    /** Where the current record ends. */
+    public long offset() {
+        return offset;
+    }
+
+    /** Bytes after the last complete record, known once {@link #next()} has returned false. */
+    public long incompleteBytes() {
+        return incompleteBytes;
+    }
+
+    @Override
+    public void close() throws IOException {
+        channel.close();
+    }
+
+    /** Makes at least {@code bytes} available in the buffer, or returns false if the file ends first. */
+    private boolean fill(int bytes) throws IOException {
+        if (buffer.remaining() >= bytes) {
+            return true;
+        }
+        if (buffer.capacity() < bytes) {
+            buffer = ByteBuffer.allocate(bytes).put(buffer).flip();
+        }
+        long position = offset + buffer.remaining();
+        buffer.compact();
+        buffer.limit((int) Math.min(buffer.capacity(), buffer.position() + (limit - position)));
+        while (buffer.position() < bytes && buffer.hasRemaining()) {
+            int read = channel.read(buffer, position);
+            if (read < 0) {
+                break;
+            }
+            position += read;
+        }
+        buffer.flip();
+        return buffer.remaining() >= bytes;
+    }
+
+    private CorruptDataException corrupt(String problem) {
+        return new CorruptDataException("Command log is damaged at byte " + offset + ": " + problem);
+    }
+}

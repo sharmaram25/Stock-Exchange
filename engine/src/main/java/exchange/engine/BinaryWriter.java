@@ -39,6 +39,24 @@ public final class BinaryWriter {
         return this;
     }
 
+    public int size() {
+        return buffer.position();
+    }
+
+    /** Overwrites an int written earlier. */
+    public void setInt(int position, int value) {
+        buffer.putInt(position, value);
+    }
+
+    /** The bytes written so far. The view is only valid until the next write. */
+    public ByteBuffer view(int from, int to) {
+        return buffer.slice(from, to - from);
+    }
+
+    public void clear() {
+        buffer.clear();
+    }
+
     public byte[] toByteArray() {
         return Arrays.copyOf(buffer.array(), buffer.position());
     }
