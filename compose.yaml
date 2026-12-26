@@ -1,0 +1,28 @@
+services:
+  exchange:
+    build: .
+    ports: ["${PORT:-8080}:8080"]
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/exchange
+      DATABASE_USER: exchange
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-exchange}
+      SECURE_COOKIE: ${SECURE_COOKIE:-false}
+      FORWARD_HEADERS: ${FORWARD_HEADERS:-none}
+    volumes: ["exchange-log:/data"]
+    # The crash button relies on this: the process really dies and Docker starts a new one.
+    restart: always
+    # No health condition on PostgreSQL, because the exchange can trade without it.
+    depends_on: [postgres]
+
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: exchange
+      POSTGRES_DB: exchange
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-exchange}
+    volumes: ["exchange-history:/var/lib/postgresql"]
+    restart: always
+
+volumes:
+  exchange-log: # the source of truth
+  exchange-history: # can be deleted at any time and is rebuilt from the log

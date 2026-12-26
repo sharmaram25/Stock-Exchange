@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 
 /** The files of one exchange, locked so that only one process can write them. */
 public final class DataDirectory implements Closeable {
@@ -104,6 +105,28 @@ public final class DataDirectory implements Closeable {
         double millis = (System.nanoTime() - started) / 1e6;
         return new Recovered(engine, log, new Report(
                 snapshotSequence, engine.lastSequence(), replayed, truncated, end, millis, StateCodec.hash(engine)));
+    }
+
+    /**
+     * Writes a snapshot of the state at a log offset, built from the latest snapshot and the log after it.
+     *
+     * @return false if it was cancelled
+     */
+    public boolean snapshotUpTo(long offset, BooleanSupplier cancelled) throws IOException {
+        Optional<SnapshotStore.Snapshot> latest = snapshots.latest(Long.MAX_VALUE);
+        Engine engine = latest.map(SnapshotStore.Snapshot::engine).orElseGet(Engine::new);
+        long from = latest.map(SnapshotStore.Snapshot::logOffset).orElse((long) LogFormat.FILE_HEADER);
+        try (LogReader reader = LogReader.openAt(logFile(), from, engine.lastSequence())) {
+            reader.limit(offset);
+            while (reader.next()) {
+                if (cancelled.getAsBoolean()) {
+                    return false;
+                }
+                engine.apply(reader.sequence(), reader.timestamp(), reader.command(), event -> {});
+            }
+            snapshots.write(engine.lastSequence(), reader.offset(), StateCodec.write(engine));
+        }
+        return true;
     }
 
     @Override

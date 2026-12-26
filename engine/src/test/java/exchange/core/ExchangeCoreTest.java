@@ -117,6 +117,27 @@ class ExchangeCoreTest {
     }
 
     @Test
+    void snapshotsAreWrittenInTheBackgroundAndMatchTheLiveState() throws Exception {
+        String hash;
+        long last;
+        try (ExchangeCore core = ExchangeCore.start(config(1_000, 50, 0), (s, t, e) -> {})) {
+            for (int i = 0; i < 175; i++) {
+                core.submit(new ListInstrument("S" + i, "Name")).get();
+            }
+            while (core.data().snapshots().latest(Long.MAX_VALUE).isEmpty()) {
+                Thread.sleep(5);
+            }
+            hash = core.query(StateCodec::hash).get();
+            last = core.query(Engine::lastSequence).get();
+        }
+        try (ExchangeCore core = ExchangeCore.start(config(1_000, 50, 0), (s, t, e) -> {})) {
+            assertTrue(core.recovery().snapshotSequence() >= 50);
+            assertEquals(last - core.recovery().snapshotSequence(), core.recovery().replayed());
+            assertEquals(hash, core.recovery().hash());
+        }
+    }
+
+    @Test
     void lowDiskSpaceRefusesCommandsButAnswersQueries() throws Exception {
         try (ExchangeCore core = ExchangeCore.start(config(10, 1_000, Long.MAX_VALUE), (s, t, e) -> {})) {
             assertThrows(ExchangeUnavailableException.class, () -> core.submit(new ListInstrument("A", "A")));

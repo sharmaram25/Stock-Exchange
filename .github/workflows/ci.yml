@@ -1,0 +1,70 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  java:
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [engine, server]
+    name: ${{ matrix.module }} tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 25 }
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew :${{ matrix.module }}:test
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: ${{ matrix.module }}-test-report
+          path: ${{ matrix.module }}/build/reports/tests
+
+  web:
+    name: web unit and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 25 }
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 26, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci
+        working-directory: web
+      - run: npm test
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - run: npx playwright install --with-deps --only-shell chromium
+        working-directory: web
+      - run: ./gradlew :server:testClasses
+      - run: npm run e2e
+        working-directory: web
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with: { name: browser-traces, path: web/test-results }
+
+  docker:
+    name: docker compose, crash and recover
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up --build --detach
+      - run: bash scripts/crash-check.sh http://localhost:8080
+      - run: docker compose logs exchange
+        if: always()

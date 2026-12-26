@@ -37,3 +37,21 @@ tasks.register<JavaExec>("demo") {
     workingDir = rootDir
     javaLauncher = javaToolchains.launcherFor(java.toolchain)
 }
+
+fun benchmark(name: String, main: String, about: String) = tasks.register<JavaExec>(name) {
+    description = about
+    group = "benchmark"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = main
+    workingDir = rootDir
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    // -Pjfr=recording.jfr profiles the run; -Prates=1000,2000 replaces the default load steps.
+    // -Pgc=G1 or -Pgc=Z picks the garbage collector; -PsnapshotEvery=N sets commands between snapshots.
+    providers.gradleProperty("jfr").orNull?.let { jvmArgs("-XX:StartFlightRecording=settings=profile,filename=$it") }
+    providers.gradleProperty("gc").orNull?.let { jvmArgs("-XX:+Use${it}GC") }
+    providers.gradleProperty("snapshotEvery").orNull?.let { systemProperty("snapshotEvery", it) }
+    providers.gradleProperty("rates").orNull?.let { args(it) }
+}
+benchmark("loadCore", "exchange.server.bench.CoreLoad", "Open-loop load on queue, log, fsync and engine, without HTTP.")
+benchmark("loadHttp", "exchange.server.bench.HttpLoad", "Open-loop load on the whole server over HTTP.")
+benchmark("recovery", "exchange.server.bench.RecoveryTime", "Recovery time by log size.")

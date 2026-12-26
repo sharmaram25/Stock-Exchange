@@ -1,0 +1,21 @@
+# docker compose -f compose.yaml -f deploy/compose.prod.yaml up --build --detach
+# Adds HTTPS in front and closes every other port.
+services:
+  exchange:
+    ports: !reset []
+    environment:
+      SECURE_COOKIE: "true"
+      FORWARD_HEADERS: native
+
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN to the public host name}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    restart: always
+
+volumes:
+  caddy-data:

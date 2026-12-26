@@ -4,7 +4,6 @@ import exchange.engine.Command;
 import exchange.engine.Engine;
 import exchange.engine.Event;
 import exchange.engine.Result;
-import exchange.engine.StateCodec;
 import exchange.log.CommandLog;
 import exchange.log.DataDirectory;
 import java.io.IOException;
@@ -45,7 +44,7 @@ public final class ExchangeCore implements AutoCloseable {
             Consumer<Throwable> onFatal) {
 
         public static Config defaults(Path directory) {
-            return new Config(directory, 8_192, 1_024, 100_000, 256L << 20, System::currentTimeMillis, problem -> {
+            return new Config(directory, 8_192, 1_024, 1_000_000, 256L << 20, System::currentTimeMillis, problem -> {
                 problem.printStackTrace();
                 Runtime.getRuntime().halt(70);
             });
@@ -234,19 +233,21 @@ public final class ExchangeCore implements AutoCloseable {
         }
     }
 
-    /** Copies the state on this thread; the slow part, writing it to disk, happens on another. */
+    /**
+     * Starts a snapshot without pausing this thread: another one builds the state from the previous
+     * snapshot and the log, just as recovery would, and never looks at the live engine.
+     */
     private void snapshot() {
         if (!snapshotRunning.compareAndSet(false, true)) {
             return; // the previous one is still being written
         }
-        lastSnapshot = engine.lastSequence();
-        long sequence = lastSnapshot;
-        long offset = log.durableOffset();
-        byte[] state = StateCodec.write(engine);
+        Position target = durable;
+        lastSnapshot = target.sequence();
         Thread.ofPlatform().name("exchange-snapshot").daemon().start(() -> {
             try {
-                data.snapshots().write(sequence, offset, state);
-                data.snapshots().prune(snapshotNeededFrom);
+                if (data.snapshotUpTo(target.offset(), () -> stopping)) {
+                    data.snapshots().prune(snapshotNeededFrom);
+                }
             } catch (IOException e) {
                 // Only makes the next recovery slower, so the exchange keeps running.
                 System.getLogger("exchange").log(System.Logger.Level.WARNING, "Could not write snapshot", e);
