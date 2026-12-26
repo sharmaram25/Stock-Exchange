@@ -136,16 +136,18 @@ Live data arrives as a snapshot followed by numbered updates. If the browser not
 
 ## Measured results
 
-<img src="docs/images/latency.svg" width="860" alt="Latency by load. The median stays below 2 ms up to 300,000 commands per second. The 99th percentile is 10 ms at 200,000 and 20 ms at 300,000.">
+<img src="docs/images/latency.svg" width="860" alt="Latency by load. The median stays below 2.5 ms up to 300,000 commands per second. The 99th percentile is 13 ms at 200,000 and 24 ms at 300,000.">
 
 | What | Result |
 |---|---|
-| Engine alone, one thread | 2.9 million commands/s, p99 1.3 µs |
-| Queue, log with fsync, and engine | 200,000 commands/s, p50 1.7 ms, p99 10.2 ms, none refused |
-| Whole server over HTTP | 12,000 orders/s, p50 2.3 ms, p99 8.5 ms, none refused |
-| Recovering 3 million commands (208 MB) | 0.86 s with a snapshot, 1.5 s without |
+| Engine alone, one thread | 2.9 million commands/s, p99 1.3 µs * |
+| Queue, log with fsync, and engine | 200,000 commands/s, p50 2.1 ms, p99 13.0 ms, none refused |
+| Whole server over HTTP | 8,000 orders/s, p50 2.1 ms, p99 7.3 ms, none refused |
+| Recovering 3 million commands (208 MB) | 0.86 s with a snapshot, 1.5 s without * |
 
-**These numbers predate trading halts, replication, FIX and metrics, and have not been measured again since.** Without a standby, an order still waits for one fsync; with one, it also waits for the network and a second fsync, which has not been measured.
+\* Measured before trading halts, replication, FIX and metrics were added, and not repeated since. The other rows are from the current version. All of it is without a standby; waiting for one has not been measured.
+
+At 12,000 orders/s over HTTP, the latest run stalled: 269 of 84,000 orders were refused and p99 was 574 ms. An earlier version managed that step without refusals.
 
 Measured on one laptop (Core i5-12500H, 16 GB, NVMe SSD, Windows 11), with the load generator on the same machine. The generator is open-loop, so stalls are not hidden. [Full tables, settings and commands](docs/benchmarks.md), including how the top bottleneck was found after a wrong first guess.
 

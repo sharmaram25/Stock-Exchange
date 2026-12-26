@@ -25,6 +25,8 @@ jobs:
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 25 }
       - uses: gradle/actions/setup-gradle@v6
+      # Maven Central sometimes refuses GitHub's shared addresses, so downloading gets more than one try.
+      - run: for wait in 15 45 90 0; do ./gradlew :${{ matrix.module }}:testClasses && exit 0; sleep $wait; done; exit 1
       - run: ./gradlew :${{ matrix.module }}:test
       - uses: actions/upload-artifact@v7
         if: failure()
@@ -47,7 +49,8 @@ jobs:
         working-directory: web
       - run: npm test
         working-directory: web
-      - run: ./gradlew :browser:generateJavaScript :server:testClasses
+      # Maven Central sometimes refuses GitHub's shared addresses, so downloading gets more than one try.
+      - run: for wait in 15 45 90 0; do ./gradlew :browser:generateJavaScript :server:testClasses && exit 0; sleep $wait; done; exit 1
       - run: npm run build && npm run build:browser
         working-directory: web
       - run: npx playwright install --with-deps --only-shell chromium
