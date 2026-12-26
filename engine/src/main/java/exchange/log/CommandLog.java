@@ -65,6 +65,16 @@ public final class CommandLog implements Closeable {
         pending.clear();
     }
 
+    /** Writes and fsyncs records copied from another log. The same warning applies. */
+    public void copy(ByteBuffer records) throws IOException {
+        int size = records.remaining();
+        while (records.hasRemaining()) {
+            channel.write(records);
+        }
+        channel.force(false);
+        durableOffset += size;
+    }
+
     public long durableOffset() {
         return durableOffset;
     }

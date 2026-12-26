@@ -44,7 +44,7 @@ class CrashTest {
         long snapshotsUsed = 0;
 
         for (int round = 0; round < KILLS; round++) {
-            List<String> acknowledged = runAndKill(random);
+            List<String> acknowledged = CrashVictim.runAndKill(directory, random);
             acknowledgedInTotal += acknowledged.size();
 
             // A clean replay of the whole log, ignoring snapshots.
@@ -90,34 +90,5 @@ class CrashTest {
                 assertTrue(answers.contains(CrashVictim.describe(command, retried)));
             }
         }
-    }
-
-    /** Returns the acknowledgements read from the process before it died. */
-    private List<String> runAndKill(Random random) throws IOException, InterruptedException {
-        Process process = new ProcessBuilder(
-                        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                        "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC", "-Xshare:auto",
-                        "-cp", System.getProperty("java.class.path"),
-                        CrashVictim.class.getName(), directory.toString(), Long.toString(random.nextLong()))
-                .redirectError(ProcessBuilder.Redirect.INHERIT)
-                .start();
-        List<String> acknowledged = new ArrayList<>();
-        Thread reader = Thread.ofPlatform().start(() -> {
-            try (BufferedReader lines = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                for (String line; (line = lines.readLine()) != null; ) {
-                    acknowledged.add(line);
-                }
-            } catch (IOException e) {
-                // The pipe breaks when the process dies.
-            }
-        });
-        // Long enough to usually be trading, short enough to sometimes hit startup and recovery.
-        assertTrue(!process.waitFor(150 + random.nextInt(900), TimeUnit.MILLISECONDS), "exited by itself");
-        process.destroyForcibly().waitFor();
-        reader.join();
-        if (!acknowledged.isEmpty() && !acknowledged.getLast().endsWith("]")) {
-            acknowledged.removeLast(); // the kill cut this line short
-        }
-        return acknowledged;
     }
 }

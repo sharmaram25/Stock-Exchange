@@ -3,7 +3,8 @@ import { expect, type Page, test } from '@playwright/test'
 
 async function join(page: Page) {
   await page.goto('/')
-  await expect(page.getByText('Simulated market. No real money.')).toBeVisible()
+  // The browser edition starts a whole exchange here, which takes a while when the machine is busy.
+  await expect(page.getByText('Simulated market. No real money.')).toBeVisible({ timeout: 20_000 })
   await page.getByRole('button', { name: 'Start trading' }).click()
   await expect(page.getByRole('region', { name: 'Balances' })).toContainText('$100,000.00')
 }

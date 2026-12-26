@@ -17,7 +17,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Signs and checks session cookies: {@code account.expiry.signature}. Nothing is stored on the server, so
- * sessions survive a crash. The key lives next to the log, because account IDs only mean something there.
+ * sessions survive a crash. The key lives next to the log, because account IDs only mean something there,
+ * unless it is given as a setting so that a standby can recognise the same guests.
  */
 @Component
 public final class SessionToken {
@@ -26,7 +27,10 @@ public final class SessionToken {
     private final SecretKeySpec key;
 
     SessionToken(ExchangeSettings settings) throws IOException {
-        this.key = new SecretKeySpec(loadOrCreateKey(settings.dataDirectory()), "HmacSHA256");
+        this.key = new SecretKeySpec(
+                settings.sessionKey() == null || settings.sessionKey().isBlank()
+                        ? loadOrCreateKey(settings.dataDirectory())
+                        : settings.sessionKey().getBytes(StandardCharsets.UTF_8), "HmacSHA256");
     }
 
     String issue(long account, long expiresAt) {

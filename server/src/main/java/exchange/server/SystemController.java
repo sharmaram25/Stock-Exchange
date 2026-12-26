@@ -10,7 +10,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class SystemController {
-    /** @param crashAvailableAt epoch milliseconds, or -1 if the crash button is disabled */
+    /**
+     * @param standby          null when replication is off, otherwise ALONE, CATCHING_UP or IN_SYNC
+     * @param crashAvailableAt epoch milliseconds, or -1 if the crash button is disabled
+     */
     record Status(
             String processId,
             DataDirectory.Report recovery,
@@ -18,6 +21,7 @@ class SystemController {
             long projectedSequence,
             int queued,
             int viewers,
+            String standby,
             long crashAvailableAt) {}
 
     private final ExchangeCore core;
@@ -36,6 +40,7 @@ class SystemController {
     Status status() {
         return new Status(
                 publisher.processId(), core.recovery(), core.durable().sequence(), projector.projectedSequence(),
-                core.queued(), publisher.viewers(), crash.availableAt());
+                core.queued(), publisher.viewers(),
+                core.replicator() == null ? null : core.replicator().state().name(), crash.availableAt());
     }
 }

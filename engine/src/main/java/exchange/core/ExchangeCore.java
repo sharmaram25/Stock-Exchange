@@ -6,6 +6,7 @@ import exchange.engine.Event;
 import exchange.engine.Result;
 import exchange.log.CommandLog;
 import exchange.log.DataDirectory;
+import exchange.replica.Replicator;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -51,6 +52,12 @@ public final class ExchangeCore implements AutoCloseable {
         }
     }
 
+    /**
+     * @param port     where a standby may connect; 0 picks a free one
+     * @param required answer nothing that a standby has not confirmed
+     */
+    public record ReplicaSettings(int port, boolean required) {}
+
     /** The end of the durable part of the log. */
     public record Position(long sequence, long offset) {}
 
@@ -70,14 +77,17 @@ public final class ExchangeCore implements AutoCloseable {
         }
     }
 
+    private static final long CLOSE_PATIENCE_NANOS = TimeUnit.SECONDS.toNanos(2);
     private static final long DISK_CHECK_NANOS = TimeUnit.SECONDS.toNanos(5);
 
     private final Config config;
     private final EventSink sink;
+    private final BatchMeter meter;
     private final DataDirectory data;
     private final CommandLog log;
     private final Engine engine;
     private final DataDirectory.Report recovery;
+    private final Replicator replicator;
     private final ArrayBlockingQueue<Work> queue;
     private final Thread writer;
     private final AtomicBoolean snapshotRunning = new AtomicBoolean();
@@ -90,14 +100,18 @@ public final class ExchangeCore implements AutoCloseable {
     private long lastSnapshot;
     private long nextDiskCheck = System.nanoTime();
 
-    private ExchangeCore(Config config, EventSink sink, DataDirectory data) throws IOException {
+    private ExchangeCore(Config config, EventSink sink, DataDirectory data, ReplicaSettings replica, BatchMeter meter)
+            throws IOException {
         this.config = config;
         this.sink = sink;
+        this.meter = meter;
         this.data = data;
         DataDirectory.Recovered recovered = data.recover();
         this.engine = recovered.engine();
         this.log = recovered.log();
         this.recovery = recovered.report();
+        this.replicator = replica == null
+                ? null : Replicator.listen(replica.port(), data.logFile(), log.durableOffset(), replica.required());
         this.queue = new ArrayBlockingQueue<>(config.queueCapacity());
         this.durable = new Position(engine.lastSequence(), log.durableOffset());
         this.lastSnapshot = recovery.snapshotSequence();
@@ -107,9 +121,15 @@ public final class ExchangeCore implements AutoCloseable {
 
     /** Recovers from the directory's log and starts accepting commands. */
     public static ExchangeCore start(Config config, EventSink sink) throws IOException {
+        return start(config, sink, null, (commands, syncNanos, confirmNanos) -> {});
+    }
+
+    /** As above, and also sends the log to a standby, unless {@code replica} is null. */
+    public static ExchangeCore start(Config config, EventSink sink, ReplicaSettings replica, BatchMeter meter)
+            throws IOException {
         DataDirectory data = DataDirectory.open(config.directory());
         try {
-            ExchangeCore core = new ExchangeCore(config, sink, data);
+            ExchangeCore core = new ExchangeCore(config, sink, data, replica, meter);
             core.writer.start();
             return core;
         } catch (IOException | RuntimeException e) {
@@ -154,6 +174,11 @@ public final class ExchangeCore implements AutoCloseable {
 
     public DataDirectory.Report recovery() {
         return recovery;
+    }
+
+    /** Null if this exchange was started without replication. */
+    public Replicator replicator() {
+        return replicator;
     }
 
     /** Everything up to here is on disk and may be read from the log. */
@@ -210,8 +235,15 @@ public final class ExchangeCore implements AutoCloseable {
             }
         }
         if (next > sequence) {
+            long started = System.nanoTime();
             log.sync();
+            long synced = System.nanoTime();
+            if (replicator != null) {
+                replicator.logged(log.durableOffset());
+                replicator.awaitConfirmed(log.durableOffset());
+            }
             durable = new Position(next, log.durableOffset());
+            meter.batch((int) (next - sequence), synced - started, System.nanoTime() - synced);
         }
 
         for (Work work : batch) {
@@ -275,13 +307,20 @@ public final class ExchangeCore implements AutoCloseable {
     public void close() throws IOException {
         stopping = true;
         boolean interrupted = false;
+        long patience = System.nanoTime() + CLOSE_PATIENCE_NANOS;
         while (writer.isAlive() || snapshotRunning.get()) {
             try {
                 writer.join(10);
+                if (replicator != null && (!writer.isAlive() || System.nanoTime() - patience > 0)) {
+                    replicator.close(); // last, so the standby gets everything; or it is what we are waiting for
+                }
                 Thread.sleep(1);
             } catch (InterruptedException e) {
                 interrupted = true;
             }
+        }
+        if (replicator != null) {
+            replicator.close();
         }
         log.close();
         data.close();

@@ -1,7 +1,7 @@
 import type { Session } from '../api'
 import type { Book } from '../feed/market'
 import type { AccountMessage } from '../feed/messages'
-import { formatCash, formatCount, formatEnd } from '../money'
+import { formatCash, formatCount, formatEnd, tradingResult } from '../money'
 
 export function Balances({ books, account, session }: {
   books: readonly Book[]; account: AccountMessage | null; session: Session
@@ -10,6 +10,7 @@ export function Balances({ books, account, session }: {
   const cash = account.cash + account.reservedCash
   const shares = account.holdings.map((holding) => holding.available + holding.reserved)
   const total = cash + shares.reduce((sum, count, i) => sum + count * books[i]!.lastPrice, 0)
+  const result = tradingResult(total, session, books.map((book) => book.lastPrice))
   return (
     <section className="balances" aria-label="Balances">
       <h2>Balances</h2>
@@ -33,6 +34,10 @@ export function Balances({ books, account, session }: {
         </tbody>
         <tfoot>
           <tr><th scope="row">Total value</th><td colSpan={2}>{formatCash(total)}</td></tr>
+          <tr>
+            <th scope="row">Trading result</th>
+            <td colSpan={2}>{result > 0 && '+'}{result < 0 && '−'}{formatCash(Math.abs(result))}</td>
+          </tr>
         </tfoot>
       </table>
       <p className="aside">Guest {session.account}, ends {formatEnd(session.expiresAt)}</p>

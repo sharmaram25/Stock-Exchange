@@ -16,7 +16,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/session")
 class SessionController {
-    record Session(long account, long expiresAt) {}
+    /**
+     * @param cash   what every guest starts with, to measure results against
+     * @param shares the same, of each instrument
+     */
+    record Session(long account, long expiresAt, long cash, long shares) {}
 
     private final Sessions sessions;
     private final ExchangeSettings settings;
@@ -48,6 +52,6 @@ class SessionController {
     }
 
     private Session describe(View.Account account) {
-        return new Session(account.id(), sessions.expiresAt(account));
+        return new Session(account.id(), sessions.expiresAt(account), settings.guest().cash(), settings.guest().shares());
     }
 }

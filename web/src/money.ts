@@ -26,3 +26,8 @@ export const formatEnd = (epochMillis: number, now = Date.now()) =>
   epochMillis - now < 24 * 60 * 60 * 1_000
     ? `at ${formatTime(epochMillis).slice(0, 5)}`
     : `on ${new Date(epochMillis).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`
+
+/** What trading earned: the difference to someone who kept what every guest starts with and never traded. */
+export function tradingResult(total: number, start: { cash: number; shares: number }, prices: readonly number[]): number {
+  return total - start.cash - prices.reduce((sum, price) => sum + price * start.shares, 0)
+}

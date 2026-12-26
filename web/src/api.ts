@@ -1,7 +1,7 @@
 import { backend } from '#backend'
 import type { BookMessage, LevelChange, Recovery, Side, Trade } from './feed/messages'
 
-export interface Session { account: number; expiresAt: number }
+export interface Session { account: number; expiresAt: number; cash: number; shares: number }
 export interface NewOrder { symbol: string; side: Side; type: 'LIMIT' | 'MARKET'; price?: number; quantity: number }
 export interface Accepted {
   orderId: number; filledQuantity: number; filledValue: number; restingQuantity: number; reason: string

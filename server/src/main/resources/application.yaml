@@ -26,6 +26,7 @@ exchange:
   data-directory: ${DATA_DIRECTORY:data}
   bots-enabled: true
   secure-cookie: ${SECURE_COOKIE:false}
+  session-key: ${SESSION_KEY:}
   queue-capacity: 8192
   snapshot-every: 50000
   guest:
@@ -39,6 +40,21 @@ exchange:
   crash:
     enabled: true
     cooldown: 60s
+  replica:
+    port: ${REPLICA_PORT:0}
+    required: ${STANDBY_REQUIRED:false}
+  fix:
+    port: ${FIX_PORT:0}
+    max-sessions: 50
+
+# Metrics get a port of their own, so that a proxy in front of the site cannot expose them by accident.
+management:
+  server.port: ${METRICS_PORT:-1}
+  endpoints.web.exposure.include: health,prometheus
+  metrics.distribution:
+    percentiles-histogram: { exchange.fsync: true, exchange.standby.confirm: true, http.server.requests: true }
+    minimum-expected-value: { exchange.fsync: 100us, exchange.standby.confirm: 100us, http.server.requests: 500us }
+    maximum-expected-value: { exchange.fsync: 1s, exchange.standby.confirm: 2s, http.server.requests: 5s }
 
 logging.level:
   root: warn

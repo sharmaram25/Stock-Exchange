@@ -15,6 +15,9 @@ import java.nio.file.StandardOpenOption;
  * {@link #incompleteBytes()}; any other problem throws {@link CorruptDataException}.
  */
 public final class LogReader implements Closeable {
+    /** Of the log format. */
+    public static final int VERSION = LogFormat.VERSION;
+
     private final LogSource source;
     private ByteBuffer buffer = ByteBuffer.allocate(1 << 18).limit(0);
     private long offset;
@@ -46,7 +49,7 @@ public final class LogReader implements Closeable {
         }
     }
 
-    static LogSource source(FileChannel channel) {
+    public static LogSource source(FileChannel channel) {
         return new LogSource() {
             @Override
             public int read(ByteBuffer into, long position) throws IOException {

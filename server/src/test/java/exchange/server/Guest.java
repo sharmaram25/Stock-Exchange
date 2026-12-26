@@ -76,6 +76,19 @@ final class Guest {
                 response.statusCode(), response.body().isEmpty() ? null : JSON.readTree(response.body()));
     }
 
+    /** The session cookie's value, which FIX clients use as their password. */
+    String token() {
+        return cookies.getCookieStore().getCookies().stream()
+                .filter(cookie -> cookie.getName().equals("session")).findFirst().orElseThrow().getValue();
+    }
+
+    /** The same guest, talking to another server. */
+    Guest at(int port) {
+        Guest guest = new Guest(port);
+        guest.setCookie(token());
+        return guest;
+    }
+
     void setCookie(String value) {
         cookies.getCookieStore().removeAll();
         var cookie = new java.net.HttpCookie("session", value);

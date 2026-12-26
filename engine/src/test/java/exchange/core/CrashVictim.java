@@ -10,6 +10,11 @@ import exchange.engine.OrderType;
 import exchange.engine.Result;
 import exchange.engine.Side;
 import exchange.engine.View;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.concurrent.TimeUnit;
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.List;
@@ -21,7 +26,7 @@ import java.util.concurrent.CompletableFuture;
  * Runs an exchange under load until it is killed. Prints one line for every acknowledged command, after
  * the acknowledgement, so whatever the parent process reads was promised to a client.
  */
-final class CrashVictim {
+public final class CrashVictim {
     private static final int TRADERS = 4;
     private static final int IN_FLIGHT = 16;
 
@@ -31,7 +36,9 @@ final class CrashVictim {
         // Frequent snapshots, so that many kills land while one is being written.
         var config = new ExchangeCore.Config(
                 defaults.directory(), defaults.queueCapacity(), 64, 300, 0, defaults.clock(), defaults.onFatal());
-        ExchangeCore core = ExchangeCore.start(config, (sequence, time, events) -> {});
+        ExchangeCore core = ExchangeCore.start(config, (sequence, time, events) -> {},
+                args.length > 2 ? new ExchangeCore.ReplicaSettings(Integer.parseInt(args[2]), true) : null,
+                (commands, syncNanos, confirmNanos) -> {});
 
         if (core.query(engine -> engine.instruments().isEmpty()).get()) {
             core.submit(new ListInstrument("ACME", "Acme")).get();
@@ -76,7 +83,40 @@ final class CrashVictim {
     }
 
     /** Fully describes a command and its answer on one line. */
-    static String describe(Command command, Result result) {
+    public static String describe(Command command, Result result) {
         return "ack " + command + " => " + result;
+    }
+
+    /** Returns the acknowledgements read from the process before it died. */
+    public static List<String> runAndKill(Path directory, Random random, String... more) throws IOException, InterruptedException {
+        List<String> command = new ArrayList<>(List.of(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC", "-Xshare:auto",
+                "-cp", System.getProperty("java.class.path"),
+                CrashVictim.class.getName(), directory.toString(), Long.toString(random.nextLong())));
+        command.addAll(List.of(more));
+        Process process = new ProcessBuilder(command)
+                .redirectError(ProcessBuilder.Redirect.INHERIT)
+                .start();
+        List<String> acknowledged = new ArrayList<>();
+        Thread reader = Thread.ofPlatform().start(() -> {
+            try (BufferedReader lines = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                for (String line; (line = lines.readLine()) != null; ) {
+                    acknowledged.add(line);
+                }
+            } catch (IOException e) {
+                // The pipe breaks when the process dies.
+            }
+        });
+        // Long enough to usually be trading, short enough to sometimes hit startup and recovery.
+        if (process.waitFor(150 + random.nextInt(900), TimeUnit.MILLISECONDS)) {
+            throw new AssertionError("exited by itself");
+        }
+        process.destroyForcibly().waitFor();
+        reader.join();
+        if (!acknowledged.isEmpty() && !acknowledged.getLast().endsWith("]")) {
+            acknowledged.removeLast(); // the kill cut this line short
+        }
+        return acknowledged;
     }
 }

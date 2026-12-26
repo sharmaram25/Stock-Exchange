@@ -338,7 +338,8 @@ final class LocalExchange {
     }
 
     private String describeSession() {
-        return Json.object().put("account", guest).put("expiresAt", expiresAt()).end();
+        return Json.object().put("account", guest).put("expiresAt", expiresAt())
+                .put("cash", GUEST_CASH).put("shares", GUEST_SHARES).end();
     }
 
     private static String problem(int status, String code, String message) {

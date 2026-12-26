@@ -88,6 +88,11 @@ public class Sessions {
                         .orElse(OptionalLong.empty());
     }
 
+    /** For clients that cannot send cookies: the account a session token belongs to. */
+    public OptionalLong accountId(String token) {
+        return tokens.verify(token, System.currentTimeMillis());
+    }
+
     public static ApiException expired() {
         return new ApiException(HttpStatus.UNAUTHORIZED, "NO_SESSION",
                 "Your guest session has ended. Start a new one to keep trading.");

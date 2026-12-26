@@ -83,5 +83,9 @@ jobs:
       - uses: actions/checkout@v7
       - run: docker compose up --build --detach
       - run: bash scripts/crash-check.sh http://localhost:8080
-      - run: docker compose logs exchange
-        if: always()
+      - run: docker compose --profile standby --profile monitoring up --build --detach
+        env: { SESSION_KEY: only-used-in-this-test-0123456789abcdef }
+      - run: bash scripts/failover-check.sh
+        env: { SESSION_KEY: only-used-in-this-test-0123456789abcdef }
+      - run: docker compose --profile standby --profile monitoring logs
+        if: failure()
