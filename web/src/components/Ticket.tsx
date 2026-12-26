@@ -70,6 +70,7 @@ export function Ticket({ book, account, picked }: { book: Book; account: Account
       if (answer.restingQuantity > 0) parts.push(`${formatCount(answer.restingQuantity)} waiting in the book at ${formatPrice(price!)}.`)
       if (answer.reason === 'SELF_MATCH') parts.push('The rest was cancelled because it would have traded with your own order.')
       if (answer.reason === 'NO_LIQUIDITY') parts.push('The rest was cancelled because nobody was left to trade with.')
+      if (answer.reason === 'HALTED') parts.push('Then the price moved too far and trading paused, so the rest was cancelled.')
       setOutcome({ tone: 'good', text: parts.join(' ') })
     } catch (error) {
       setOutcome({

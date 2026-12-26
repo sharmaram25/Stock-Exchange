@@ -15,9 +15,13 @@ public enum Reason {
     DUPLICATE_SYMBOL,
     KEY_REUSED,
     COMMAND_LIMIT,
+    NOT_HALTED,
+    TOO_EARLY,
     // Cancellation reasons
     REQUESTED,
     SELF_MATCH,
     NO_LIQUIDITY,
+    /** Trading is halted; also refuses market orders meanwhile, because there is no price to trade at. */
+    HALTED,
     ACCOUNT_CLOSED
 }

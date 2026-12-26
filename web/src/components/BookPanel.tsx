@@ -2,6 +2,7 @@ import { type KeyboardEvent, useRef, useState } from 'react'
 import { type Book, ladder } from '../feed/market'
 import type { Level, OpenOrder, Side } from '../feed/messages'
 import { formatCount, formatPrice } from '../money'
+import { Halt } from './Halt'
 
 const ROWS = 9
 
@@ -68,9 +69,9 @@ export function BookPanel({ book, mine, onPick }: { book: Book; mine: OpenOrder[
       <div ref={list} role="group" aria-label="Prices" onKeyDown={move}>
         <p className="side-label ask"><span aria-hidden="true">▼</span> Sellers</p>
         {asks.map(render)}
-        <p className="spread">
+        {book.halt ? <Halt halt={book.halt} /> : <p className="spread">
           {bestAsk && bestBid ? <>Spread <b>{formatPrice(bestAsk.price - bestBid.price)}</b></> : 'One side is empty'}
-        </p>
+        </p>}
         {bids.map((row, i) => render(row, i + ROWS))}
         <p className="side-label bid"><span aria-hidden="true">▲</span> Buyers</p>
       </div>

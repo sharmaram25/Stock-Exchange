@@ -89,7 +89,13 @@ final class Json {
     static String of(Messages.Book b) {
         return object().put("instrument", b.instrument()).put("symbol", b.symbol()).put("name", b.name())
                 .put("lastPrice", b.lastPrice()).put("openingPrice", b.openingPrice())
-                .raw("bids", array(b.bids(), Json::of)).raw("asks", array(b.asks(), Json::of)).end();
+                .raw("bids", array(b.bids(), Json::of)).raw("asks", array(b.asks(), Json::of))
+                .raw("halt", b.halt() == null ? "null" : of(b.halt())).end();
+    }
+
+    static String of(Messages.Halt h) {
+        return object().put("instrument", h.instrument()).put("ends", h.ends()).put("price", h.price())
+                .put("quantity", h.quantity()).end();
     }
 
     static String of(Messages.Level l) {
@@ -108,7 +114,8 @@ final class Json {
 
     static String of(Messages.Update m) {
         return object().put("type", m.type()).put("previous", m.previous()).put("sequence", m.sequence())
-                .raw("levels", array(m.levels(), Json::of)).raw("trades", array(m.trades(), Json::of)).end();
+                .raw("levels", array(m.levels(), Json::of)).raw("trades", array(m.trades(), Json::of))
+                .raw("halts", array(m.halts(), Json::of)).end();
     }
 
     static String of(Messages.Account m) {

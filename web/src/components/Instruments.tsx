@@ -13,10 +13,10 @@ export function Instruments({ books, selected, onSelect }: {
             <span className="symbol">{book.symbol}</span>
             <span className="last">{formatPrice(book.lastPrice)}</span>
             <span className="name">{book.name}</span>
-            <span className="change" title="Since listing">
+            {book.halt ? <span className="change paused">Paused</span> : <span className="change" title="Since listing">
               <span aria-hidden="true">{change > 0 ? '▲' : change < 0 ? '▼' : ''}</span>
               {change > 0 ? '+' : ''}{change.toFixed(2)}%
-            </span>
+            </span>}
           </button>
         )
       })}

@@ -173,6 +173,7 @@ final class LocalExchange {
     }
 
     private void botRound(long time) throws IOException {
+        execute(time, Market.dueToReopen(engine.instruments(), time));
         int instrument = random.nextInt(Market.LISTINGS.size());
         strategy.wander(instrument);
         execute(time, quote(random.nextInt(2), instrument, 1 + random.nextInt(2)));

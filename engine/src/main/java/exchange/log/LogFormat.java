@@ -17,7 +17,7 @@ import java.util.zip.CRC32C;
  */
 final class LogFormat {
     static final int MAGIC = 0x52504C58; // "RPLX"
-    static final int VERSION = 1;
+    static final int VERSION = 2;
     static final int FILE_HEADER = 8;
 
     static final int HEADER = 16;

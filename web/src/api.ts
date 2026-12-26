@@ -19,7 +19,7 @@ export interface SystemStatus {
 
 /** What a past command asked for and what became of it. */
 export interface Step {
-  kind: 'LIST' | 'OPEN' | 'CLOSE' | 'PLACE' | 'CANCEL'; who: string | null; symbol: string | null
+  kind: 'LIST' | 'REOPEN' | 'OPEN' | 'CLOSE' | 'PLACE' | 'CANCEL'; who: string | null; symbol: string | null
   side: Side | null; type: 'LIMIT' | 'MARKET' | null; price: number; quantity: number; order: number
   accepted: boolean; reason: string; filled: number; resting: number
 }

@@ -22,7 +22,9 @@ public final class StateCodec {
         out.putInt(engine.instruments.size());
         for (Engine.Instrument instrument : engine.instruments) {
             out.putString(instrument.symbol).putString(instrument.name).putLong(instrument.issued)
-                    .putLong(instrument.lastPrice);
+                    .putLong(instrument.lastPrice).putInt(instrument.bandBasisPoints)
+                    .putLong(instrument.auctionMillis).putLong(instrument.referencePrice)
+                    .putLong(instrument.referenceSince).putLong(instrument.auctionEnds);
         }
 
         out.putInt(engine.accounts.size());
@@ -53,9 +55,16 @@ public final class StateCodec {
 
         int instruments = in.getInt();
         for (int i = 0; i < instruments; i++) {
-            var instrument = new Engine.Instrument(BinaryWriter.getString(in), BinaryWriter.getString(in));
-            instrument.issued = in.getLong();
-            instrument.lastPrice = in.getLong();
+            String symbol = BinaryWriter.getString(in);
+            String name = BinaryWriter.getString(in);
+            long issued = in.getLong();
+            long lastPrice = in.getLong();
+            var instrument = new Engine.Instrument(symbol, name, in.getInt(), in.getLong());
+            instrument.issued = issued;
+            instrument.lastPrice = lastPrice;
+            instrument.referencePrice = in.getLong();
+            instrument.referenceSince = in.getLong();
+            instrument.auctionEnds = in.getLong();
             engine.instruments.add(instrument);
         }
 

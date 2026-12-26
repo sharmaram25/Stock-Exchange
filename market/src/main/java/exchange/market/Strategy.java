@@ -48,6 +48,10 @@ public final class Strategy {
             bids.add(center - step * (spread + level));
             asks.add(center + step * (spread + level));
         }
+        // A patient order far away on each side. Whoever sweeps the ladder and reaches it causes a halt.
+        long coarse = Math.max(1, Market.LISTINGS.get(instrument).openingPrice() / 100);
+        bids.add(center * 97 / 100 / coarse * coarse);
+        asks.add((center * 103 / 100 / coarse + 1) * coarse);
 
         List<Command> commands = new ArrayList<>();
         for (View.OpenOrder order : mine) {
@@ -70,7 +74,7 @@ public final class Strategy {
     }
 
     private Command limit(long maker, int instrument, Side side, long price) {
-        long quantity = 20 + random.nextInt(180);
+        long quantity = 10 + random.nextInt(90);
         return new Command.PlaceOrder(maker, key(), instrument, side, OrderType.LIMIT, price, quantity);
     }
 

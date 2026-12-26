@@ -1,5 +1,6 @@
 package exchange.market;
 
+import exchange.engine.Auction;
 import exchange.engine.Engine;
 import exchange.engine.Event;
 import exchange.engine.OrderType;
@@ -44,6 +45,22 @@ public final class MarketView {
         final TreeMap<Long, Messages.Level> asks = new TreeMap<>();
         final Deque<Trade> trades = new ArrayDeque<>();
         long lastPrice;
+        /** 0 while trading normally. */
+        long haltEnds;
+        long referencePrice;
+
+        /** Where trading would reopen if the auction ended now. */
+        Messages.Halt halt(int instrument) {
+            if (haltEnds == 0) {
+                return new Messages.Halt(instrument, 0, 0, 0);
+            }
+            Auction.Clearing clearing = Auction.clear(levels(bids), levels(asks), referencePrice);
+            return new Messages.Halt(instrument, haltEnds, clearing.price(), clearing.quantity());
+        }
+
+        private static List<View.Level> levels(TreeMap<Long, Messages.Level> side) {
+            return side.values().stream().map(l -> new View.Level(l.price(), l.quantity(), l.orders())).toList();
+        }
 
         TreeMap<Long, Messages.Level> side(Side side) {
             return side == Side.BUY ? bids : asks;
@@ -74,6 +91,7 @@ public final class MarketView {
     // Changes since the last update was sent. A level that changed many times is sent once.
     private final Map<LevelKey, LevelChange> changedLevels = new LinkedHashMap<>();
     private List<Trade> newTrades = new ArrayList<>();
+    private final java.util.Set<Integer> changedHalts = new java.util.TreeSet<>();
     private final java.util.Set<Long> changedAccounts = new java.util.LinkedHashSet<>();
 
     public MarketView(Seed seed, MarketView earlier) {
@@ -84,6 +102,8 @@ public final class MarketView {
             seed.asks().get(i).forEach(l -> book.asks.put(l.price(), level(l)));
             long traded = seed.instruments().get(i).lastPrice();
             book.lastPrice = traded > 0 ? traded : Market.LISTINGS.get(i).openingPrice();
+            book.haltEnds = seed.instruments().get(i).auctionEnds();
+            book.referencePrice = seed.instruments().get(i).referencePrice();
             if (earlier != null) {
                 book.trades.addAll(earlier.books.get(i).trades);
             }
@@ -116,6 +136,14 @@ public final class MarketView {
                     }
                     changedLevels.put(new LevelKey(e.instrument(), e.side(), e.price()),
                             new LevelChange(e.instrument(), e.side(), e.price(), e.quantity(), e.orders()));
+                    if (books.get(e.instrument()).haltEnds != 0) {
+                        changedHalts.add(e.instrument()); // the price it would reopen at may have moved
+                    }
+                }
+                case Event.PhaseChanged e -> {
+                    books.get(e.instrument()).haltEnds = e.auctionEnds();
+                    books.get(e.instrument()).referencePrice = e.referencePrice();
+                    changedHalts.add(e.instrument());
                 }
                 case Event.Trade e -> trade(e, commandSequence, time);
                 case Event.CashChanged e -> {
@@ -177,7 +205,9 @@ public final class MarketView {
     /** The changes since the last call. */
     public Messages.Update takeUpdate(long previous) {
         var update = new Messages.Update(
-                "update", previous, sequence, List.copyOf(changedLevels.values()), newTrades);
+                "update", previous, sequence, List.copyOf(changedLevels.values()), newTrades,
+                changedHalts.stream().map(i -> books.get(i).halt(i)).toList());
+        changedHalts.clear();
         changedLevels.clear();
         newTrades = new ArrayList<>();
         return update;
@@ -195,7 +225,8 @@ public final class MarketView {
             Book book = books.get(i);
             Market.Listing listing = Market.LISTINGS.get(i);
             result.add(new Messages.Book(i, listing.symbol(), listing.name(), book.lastPrice, listing.openingPrice(),
-                    List.copyOf(book.bids.values()), List.copyOf(book.asks.values())));
+                    List.copyOf(book.bids.values()), List.copyOf(book.asks.values()),
+                    book.haltEnds == 0 ? null : book.halt(i)));
         }
         return result;
     }

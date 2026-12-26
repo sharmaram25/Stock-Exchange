@@ -28,6 +28,7 @@ public final class OrderRules {
             case UNKNOWN_ORDER -> "This order is no longer open.";
             case KEY_REUSED -> "This idempotency key was already used for a different request.";
             case COMMAND_LIMIT -> "This guest session has used all its orders. Start a new one to keep trading.";
+            case HALTED -> "Trading is paused, so there is no market price. A limit order can join the auction.";
             default -> "The order was rejected.";
         };
     }

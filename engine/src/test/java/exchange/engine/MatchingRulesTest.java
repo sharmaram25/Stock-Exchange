@@ -22,9 +22,11 @@ import org.junit.jupiter.api.Test;
 /** One case per rule. Every trader starts with 10,000 cash and 100 shares. */
 class MatchingRulesTest {
     private static final int ACME = 0;
+    private static final long TIME = 5_000;
 
     private final Engine engine = new Engine();
     private final List<Event> events = new ArrayList<>();
+    private long now = TIME;
     private long alice;
     private long bob;
     private long carol;
@@ -35,6 +37,106 @@ class MatchingRulesTest {
         alice = openAccount(AccountKind.GUEST, 1_000);
         bob = openAccount(AccountKind.GUEST, 1_000);
         carol = openAccount(AccountKind.GUEST, 1_000);
+    }
+
+    // ------------------------------------------------------------ halts and auctions
+
+    @Test
+    void aTradeTooFarFromTheReferencePriceHaltsInstead() {
+        int id = listWithLimits(); // 100, give or take 5
+        order(alice, id, SELL, LIMIT, 105, 5);
+        order(bob, id, SELL, LIMIT, 106, 5);
+        Result result = order(carol, id, BUY, LIMIT, 106, 9);
+
+        assertEquals(5, result.filledQuantity());
+        assertEquals(4, result.restingQuantity());
+        assertEquals(1_000 - 5 * 105 - 4 * 106, engine.account(carol).cash());
+        assertEquals(TIME + 1_000, engine.instruments().get(id).auctionEnds());
+        assertEquals(List.of(new View.Level(106, 4, 1)), engine.depth(id, BUY)); // crossed, and waiting
+        assertEquals(List.of(new View.Level(106, 5, 1)), engine.depth(id, SELL));
+    }
+
+    @Test
+    void aMarketOrderStopsAtTheBandAndPaysOnlyForWhatItGot() {
+        int id = listWithLimits();
+        order(alice, id, SELL, LIMIT, 104, 5);
+        order(bob, id, SELL, LIMIT, 120, 5);
+        Result result = order(carol, id, BUY, MARKET, 0, 9);
+
+        assertEquals(5, result.filledQuantity());
+        assertEquals(Reason.HALTED, result.reason());
+        assertEquals(1_000 - 5 * 104, engine.account(carol).cash());
+        assertEquals(0, engine.account(carol).reservedCash());
+        assertEquals(Reason.HALTED, order(carol, id, BUY, MARKET, 0, 1).reason());
+    }
+
+    @Test
+    void anAuctionTradesEverythingAtThePriceThatTradesMost() {
+        int id = halted();
+        order(alice, id, BUY, LIMIT, 8, 10);
+        order(bob, id, BUY, LIMIT, 6, 10);
+        order(carol, id, SELL, LIMIT, 5, 12);
+        now += 1_000;
+        events.clear();
+        assertTrue(send(new Command.Reopen(id)).accepted());
+
+        // 12 can trade at 5 or 6; 6 leaves the smaller surplus.
+        assertEquals(List.of(6L, 6L), events.stream().filter(Event.Trade.class::isInstance)
+                .map(e -> ((Event.Trade) e).price()).toList());
+        assertEquals(List.of(new View.Level(6, 8, 1)), engine.depth(id, BUY));
+        assertEquals(1_000 - 6 * 10, engine.account(alice).cash()); // had reserved 8 each
+        assertEquals(6, engine.instruments().get(id).referencePrice());
+        assertEquals(0, engine.instruments().get(id).auctionEnds());
+    }
+
+    @Test
+    void anAuctionCancelsTheNewerOrderOfASelfMatch() {
+        int id = halted();
+        long older = order(alice, id, SELL, LIMIT, 5, 3).sequence();
+        order(alice, id, BUY, LIMIT, 7, 3);
+        now += 1_000;
+        assertTrue(send(new Command.Reopen(id)).accepted());
+        assertEquals(List.of(older), engine.restingOrders(id, SELL).stream().map(View.OpenOrder::id).toList());
+        assertEquals(List.of(), engine.depth(id, BUY));
+        assertEquals(1_000, engine.account(alice).cash());
+    }
+
+    @Test
+    void reopeningWaitsForTheAuctionToEnd() {
+        int id = halted();
+        assertEquals(Reason.TOO_EARLY, send(new Command.Reopen(id)).reason());
+        now += 1_000;
+        assertTrue(send(new Command.Reopen(id)).accepted());
+        assertEquals(Reason.NOT_HALTED, send(new Command.Reopen(id)).reason());
+        assertEquals(Reason.UNKNOWN_INSTRUMENT, send(new Command.Reopen(9)).reason());
+    }
+
+    @Test
+    void theReferenceFollowsTheMarketEveryMinute() {
+        int id = listWithLimits();
+        order(alice, id, SELL, LIMIT, 105, 1);
+        order(bob, id, BUY, LIMIT, 105, 1);
+        order(alice, id, SELL, LIMIT, 110, 1);
+        now += 60_000;
+        assertEquals(1, order(carol, id, BUY, LIMIT, 110, 1).filledQuantity()); // 105 is the reference now
+    }
+
+    private int listWithLimits() {
+        send(new ListInstrument("CALM", "Calm Waters", 100, 500, 1_000));
+        alice = send(new OpenAccount(AccountKind.BOT, "alice", 1_000, List.of(0L, 100L), 50)).sequence();
+        bob = send(new OpenAccount(AccountKind.BOT, "bob", 1_000, List.of(0L, 100L), 50)).sequence();
+        carol = send(new OpenAccount(AccountKind.BOT, "carol", 1_000, List.of(0L, 100L), 50)).sequence();
+        return 1;
+    }
+
+    /** Halted, with an empty book. */
+    private int halted() {
+        int id = listWithLimits();
+        long ask = order(alice, id, SELL, LIMIT, 200, 1).sequence();
+        long bid = order(bob, id, BUY, LIMIT, 200, 1).sequence();
+        send(new CancelOrder(alice, UUID.randomUUID(), ask));
+        send(new CancelOrder(bob, UUID.randomUUID(), bid));
+        return id;
     }
 
     // ------------------------------------------------------------ matching
@@ -275,7 +377,7 @@ class MatchingRulesTest {
     // ------------------------------------------------------------ helpers
 
     private Result send(Command command) {
-        return engine.apply(engine.lastSequence() + 1, 0, command, events::add);
+        return engine.apply(engine.lastSequence() + 1, now, command, events::add);
     }
 
     private long openAccount(AccountKind kind, int keyLimit) {
@@ -284,6 +386,10 @@ class MatchingRulesTest {
 
     private Result limit(long account, Side side, long price, long quantity) {
         return send(new PlaceOrder(account, UUID.randomUUID(), ACME, side, LIMIT, price, quantity));
+    }
+
+    private Result order(long account, int instrument, Side side, OrderType type, long price, long quantity) {
+        return send(new PlaceOrder(account, UUID.randomUUID(), instrument, side, type, price, quantity));
     }
 
     private Result market(long account, Side side, long quantity) {

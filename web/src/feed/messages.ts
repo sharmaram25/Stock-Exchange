@@ -19,7 +19,11 @@ export interface Fill {
 export interface BookMessage {
   instrument: number; symbol: string; name: string; lastPrice: number; openingPrice: number
   bids: Level[]; asks: Level[]
+  /** Null while trading normally. */
+  halt: Halt | null
 }
+/** A pause in trading: when it may reopen (0: it just did), and what would trade at which price so far. */
+export interface Halt { instrument: number; ends: number; price: number; quantity: number }
 export interface SnapshotMessage {
   type: 'snapshot'; sequence: number; processId: string; recovery: Recovery; books: BookMessage[]; trades: Trade[]
 }
@@ -27,7 +31,7 @@ export interface LevelChange extends Level { instrument: number; side: Side }
 /** Follows on from `previous`; anything else means a message was missed. */
 export interface UpdateMessage {
   type: 'update'; previous: number; sequence: number
-  levels: LevelChange[]; trades: Trade[]
+  levels: LevelChange[]; trades: Trade[]; halts: Halt[]
 }
 export interface HeartbeatMessage { type: 'heartbeat'; sequence: number }
 export interface AccountMessage {

@@ -7,7 +7,14 @@ const REASONS: Record<string, string> = {
   UNKNOWN_ORDER: 'the order was already gone',
   UNKNOWN_ACCOUNT: 'the account was closed',
   COMMAND_LIMIT: 'no orders left in this session',
+  HALTED: 'trading was paused',
+  TOO_EARLY: 'the pause was not over',
   KEY_REUSED: 'the key was used before',
+}
+
+const DROPPED: Record<string, string> = {
+  SELF_MATCH: 'to avoid trading with itself',
+  HALTED: 'because trading paused',
 }
 
 /** One command in words. */
@@ -17,6 +24,7 @@ export function describe(step: Step | null): string {
   const order = `${step.side === 'BUY' ? 'buy' : 'sell'} ${formatCount(step.quantity)} ${step.symbol}`
   switch (step.kind) {
     case 'LIST': return `${step.symbol} was listed.`
+    case 'REOPEN': return `The pause in ${step.symbol} ended with an auction.`
     case 'OPEN': return `${who} joined.`
     case 'CLOSE': return `${who} left, and any open orders were cancelled.`
     case 'CANCEL': return `${who} asked to cancel order ${formatCount(step.order)}.`
@@ -30,6 +38,10 @@ export function describe(step: Step | null): string {
 export function outcome({ command, trades }: Moment): string {
   if (!command) return ''
   if (!command.accepted) return `Refused: ${REASONS[command.reason] ?? 'not valid'}.`
+  if (command.kind === 'REOPEN') {
+    const shares = trades.reduce((sum, trade) => sum + trade.quantity, 0)
+    return shares ? `${formatCount(shares)} traded at ${formatPrice(trades[0]!.price)}, one price for everyone.` : 'Nothing crossed, so nothing traded.'
+  }
   if (command.kind !== 'PLACE') return 'Done.'
   const parts: string[] = []
   if (command.filled > 0) {
@@ -38,7 +50,7 @@ export function outcome({ command, trades }: Moment): string {
   if (command.resting > 0) parts.push(`${formatCount(command.resting)} waiting in the book`)
   const dropped = command.quantity - command.filled - command.resting
   if (dropped > 0) {
-    parts.push(`${formatCount(dropped)} cancelled, ${command.reason === 'SELF_MATCH' ? 'to avoid trading with itself' : 'nothing left to trade with'}`)
+    parts.push(`${formatCount(dropped)} cancelled, ${DROPPED[command.reason] ?? 'nothing left to trade with'}`)
   }
   const text = parts.join('; ')
   return `${text[0]?.toUpperCase() ?? ''}${text.slice(1)}.`

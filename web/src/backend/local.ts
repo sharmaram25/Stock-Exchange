@@ -1,7 +1,7 @@
 import type { Backend, Socket } from './backend'
 import type { Answer, Request } from './worker'
 
-const FILE_KEY = 'log-file'
+const FILE_KEY = 'log-file-v2'
 /** Long enough to see that the exchange is gone; starting again takes far less. */
 const RESTART_PAUSE = 900
 

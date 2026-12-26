@@ -126,6 +126,37 @@ class LocalExchangeTest {
         assertEquals("LIST", body(exchange.moment(1, 0)).get("command").get("kind").asString());
     }
 
+    /** What a visitor can try: sweep the book, see trading pause, and take part in the auction. */
+    @Test
+    void sweepingTheBookPausesTradingUntilAnAuction() throws Exception {
+        LocalExchange exchange = open(storage);
+        exchange.connect();
+        exchange.join();
+        JsonNode swept = body(exchange.place(key(), "QUILLO", "BUY", "MARKET", 0, 2_000));
+        assertEquals("HALTED", swept.get("reason").asString());
+        JsonNode halt = page.stream().filter(m -> m.has("halts") && m.get("halts").size() > 0)
+                .toList().getLast().get("halts").get(0);
+        assertEquals(now + 15_000, halt.get("ends").asLong());
+        assertEquals("HALTED", JSON.readTree(exchange.place(key(), "QUILLO", "BUY", "MARKET", 0, 1))
+                .get("body").get("code").asString());
+
+        long order = body(exchange.place(key(), "QUILLO", "SELL", "LIMIT", 3_000, 5)).get("orderId").asLong();
+        halt = page.stream().filter(m -> m.has("halts") && m.get("halts").size() > 0)
+                .toList().getLast().get("halts").get(0);
+        assertTrue(halt.get("quantity").asLong() >= 5 && halt.get("price").asLong() > 3_500, halt.toString());
+
+        for (long end = now + 15_000; now < end; now += 350) {
+            exchange.tick(); // the makers refill the book meanwhile
+        }
+        now += 350;
+        exchange.tick();
+        JsonNode sold = body(exchange.orders()).get(0);
+        assertEquals(order, sold.get("id").asLong());
+        assertEquals("FILLED", sold.get("status").asString());
+        assertTrue(sold.get("filledValue").asLong() > 5 * 3_500);
+        assertEquals(1, body(exchange.place(key(), "QUILLO", "BUY", "MARKET", 0, 1)).get("filledQuantity").asInt());
+    }
+
     @Test
     void anExpiredGuestIsClosed() throws Exception {
         LocalExchange exchange = open(storage);

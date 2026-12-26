@@ -12,13 +12,23 @@ const snapshot: SnapshotMessage = {
     instrument: 0, symbol: 'AAA', name: 'A', lastPrice: 100, openingPrice: 100,
     bids: [{ price: 98, quantity: 5, orders: 1 }, { price: 99, quantity: 1, orders: 1 }],
     asks: [{ price: 102, quantity: 4, orders: 1 }, { price: 101, quantity: 2, orders: 1 }],
+    halt: null,
   }],
 }
 const update = (previous: number, sequence: number, extra: Partial<UpdateMessage> = {}): UpdateMessage =>
-  ({ type: 'update', previous, sequence, levels: [], trades: [], ...extra })
+  ({ type: 'update', previous, sequence, levels: [], trades: [], halts: [], ...extra })
 const start = () => apply(null, snapshot) as Market
 
 describe('apply', () => {
+  it('pauses and resumes trading', () => {
+    const halt = { instrument: 0, ends: 5_000, price: 100, quantity: 7 }
+    const paused = apply(start(), update(10, 11, { halts: [halt] })) as Market
+    expect(paused.books[0]!.halt).toEqual(halt)
+    expect((apply(paused, update(11, 12)) as Market).books[0]!.halt).toEqual(halt)
+    const resumed = apply(paused, update(11, 12, { halts: [{ instrument: 0, ends: 0, price: 0, quantity: 0 }] })) as Market
+    expect(resumed.books[0]!.halt).toBeNull()
+  })
+
   it('replaces, adds and removes levels', () => {
     const market = apply(start(), update(10, 12, {
       levels: [

@@ -19,12 +19,14 @@ class JsonTest {
     private static final Messages.Trade TRADE = new Messages.Trade(9, 0, 100, 5, Side.BUY, 77);
     private static final Messages.LevelChange CHANGE = new Messages.LevelChange(0, Side.SELL, 101, 0, 0);
     private static final Messages.Book BOOK =
-            new Messages.Book(0, "A\"\\\n", "Näme", 100, 90, List.of(LEVEL, LEVEL), List.of());
+            new Messages.Book(0, "A\"\\\n", "Näme", 100, 90, List.of(LEVEL, LEVEL), List.of(), null);
+    private static final Messages.Halt HALT = new Messages.Halt(0, 5, 6, 7);
 
     @Test
     void sameAsTheServersLibrary() {
         same(new Messages.Snapshot("snapshot", 7, "p", REPORT, List.of(BOOK), List.of(TRADE)), Json::of);
-        same(new Messages.Update("update", 6, 7, List.of(CHANGE, CHANGE), List.of(TRADE)), Json::of);
+        same(new Messages.Update("update", 6, 7, List.of(CHANGE, CHANGE), List.of(TRADE), List.of(HALT)), Json::of);
+        same(new Messages.Book(0, "A", "B", 1, 2, List.of(), List.of(), HALT), Json::of);
         same(new Messages.Heartbeat("heartbeat", 7), Json::of);
         same(new Messages.Crashing("crashing", 7, "ff"), Json::of);
         same(new Messages.AccountClosed("accountClosed"), Json::of);

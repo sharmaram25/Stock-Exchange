@@ -5,6 +5,7 @@ import exchange.engine.Command.CloseAccount;
 import exchange.engine.Command.ListInstrument;
 import exchange.engine.Command.OpenAccount;
 import exchange.engine.Command.PlaceOrder;
+import exchange.engine.Command.Reopen;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,12 +21,15 @@ public final class CommandCodec {
     private static final int CLOSE_ACCOUNT = 3;
     private static final int PLACE_ORDER = 4;
     private static final int CANCEL_ORDER = 5;
+    private static final int REOPEN = 6;
 
     private CommandCodec() {}
 
     public static void write(Command command, BinaryWriter out) {
         switch (command) {
-            case ListInstrument c -> out.putByte(LIST_INSTRUMENT).putString(c.symbol()).putString(c.name());
+            case ListInstrument c -> out.putByte(LIST_INSTRUMENT).putString(c.symbol()).putString(c.name())
+                    .putLong(c.referencePrice()).putInt(c.bandBasisPoints()).putLong(c.auctionMillis());
+            case Reopen c -> out.putByte(REOPEN).putInt(c.instrument());
             case OpenAccount c -> {
                 out.putByte(OPEN_ACCOUNT).putByte(code(c.kind())).putString(c.name()).putLong(c.cash());
                 out.putInt(c.keyLimit()).putInt(c.holdings().size());
@@ -42,7 +46,9 @@ public final class CommandCodec {
     public static Command read(ByteBuffer in) {
         int type = in.get();
         return switch (type) {
-            case LIST_INSTRUMENT -> new ListInstrument(BinaryWriter.getString(in), BinaryWriter.getString(in));
+            case LIST_INSTRUMENT -> new ListInstrument(
+                    BinaryWriter.getString(in), BinaryWriter.getString(in), in.getLong(), in.getInt(), in.getLong());
+            case REOPEN -> new Reopen(in.getInt());
             case OPEN_ACCOUNT -> {
                 AccountKind kind = accountKind(in.get());
                 String name = BinaryWriter.getString(in);

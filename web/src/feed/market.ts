@@ -1,4 +1,4 @@
-import type { AccountMessage, Fill, Level, Message, Recovery, Side, Trade } from './messages'
+import type { AccountMessage, Fill, Halt, Level, Message, Recovery, Side, Trade } from './messages'
 
 export interface Book {
   instrument: number
@@ -11,6 +11,7 @@ export interface Book {
   asks: ReadonlyMap<number, Level>
   /** Newest first. */
   trades: readonly Trade[]
+  halt: Halt | null
 }
 
 export interface Market {
@@ -70,7 +71,8 @@ export function apply(market: Market | null, message: Message): Market | 'gap' |
 function update(book: Book, message: Extract<Message, { type: 'update' }>): Book {
   const levels = message.levels.filter((level) => level.instrument === book.instrument)
   const trades = message.trades.filter((trade) => trade.instrument === book.instrument)
-  if (levels.length === 0 && trades.length === 0) return book
+  const halt = message.halts.find((change) => change.instrument === book.instrument)
+  if (levels.length === 0 && trades.length === 0 && !halt) return book
 
   const sides: Record<Side, Map<number, Level>> = { BUY: new Map(book.bids), SELL: new Map(book.asks) }
   for (const { side, price, quantity, orders } of levels) {
@@ -82,6 +84,7 @@ function update(book: Book, message: Extract<Message, { type: 'update' }>): Book
     bids: sides.BUY,
     asks: sides.SELL,
     lastPrice: trades.at(-1)?.price ?? book.lastPrice,
+    halt: halt ? (halt.ends ? halt : null) : book.halt,
     trades: trades.length ? [...trades.toReversed(), ...book.trades].slice(0, RECENT) : book.trades,
   }
 }

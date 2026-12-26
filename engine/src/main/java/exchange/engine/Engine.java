@@ -5,6 +5,7 @@ import exchange.engine.Command.CloseAccount;
 import exchange.engine.Command.ListInstrument;
 import exchange.engine.Command.OpenAccount;
 import exchange.engine.Command.PlaceOrder;
+import exchange.engine.Command.Reopen;
 import exchange.engine.Command.Trader;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -29,11 +30,44 @@ public final class Engine {
         /** Price of the latest trade, or 0 before the first. */
         long lastPrice;
 
-        Instrument(String symbol, String name) {
+        /** How far from the reference price a trade may be; 0 means any distance. */
+        final int bandBasisPoints;
+        final long auctionMillis;
+        /** What moves are measured against: the last trade when the current minute began. */
+        long referencePrice;
+        long referenceSince;
+        /** While halted, when trading may resume; otherwise 0. */
+        long auctionEnds;
+
+        Instrument(String symbol, String name, int bandBasisPoints, long auctionMillis) {
             this.symbol = symbol;
             this.name = name;
+            this.bandBasisPoints = bandBasisPoints;
+            this.auctionMillis = auctionMillis;
+        }
+
+        boolean isHalted() {
+            return auctionEnds != 0;
+        }
+
+        void moveReference(long timestamp) {
+            if (timestamp - referenceSince >= REFERENCE_MILLIS && lastPrice > 0) {
+                referencePrice = lastPrice;
+                referenceSince = timestamp;
+            }
+        }
+
+        boolean allowsTradeAt(long price) {
+            if (bandBasisPoints == 0) {
+                return true;
+            }
+            // Split up so that it cannot overflow.
+            long band = referencePrice / 10_000 * bandBasisPoints + referencePrice % 10_000 * bandBasisPoints / 10_000;
+            return Math.abs(price - referencePrice) <= band;
         }
     }
+
+    private static final long REFERENCE_MILLIS = 60_000;
 
     final List<Instrument> instruments = new ArrayList<>();
     /** By ID, which is also creation order. Linked, so iteration order is deterministic. */
@@ -60,6 +94,7 @@ public final class Engine {
             case ListInstrument list -> listInstrument(sequence, list, events);
             case OpenAccount open -> openAccount(sequence, timestamp, open, events);
             case CloseAccount close -> closeAccount(sequence, close, events);
+            case Reopen reopen -> reopen(sequence, timestamp, reopen, events);
         };
     }
 
@@ -94,23 +129,28 @@ public final class Engine {
             events.accept(new Event.OrderRejected(sequence, account.id, problem));
             return Result.rejected(sequence, problem);
         }
-        OrderBook book = instruments.get(order.instrument()).book;
-        reserve(account, order, book);
+        Instrument instrument = instruments.get(order.instrument());
+        reserve(account, order, instrument);
         events.accept(new Event.OrderAccepted(
                 sequence, account.id, order.instrument(), order.side(), order.type(), order.price(), order.quantity()));
-        return match(sequence, account, order, book, events);
+        return match(sequence, account, order, instrument, events);
     }
 
     private Reason validate(Account account, PlaceOrder order) {
         if (order.instrument() < 0 || order.instrument() >= instruments.size()) {
             return Reason.UNKNOWN_INSTRUMENT;
         }
+        Instrument instrument = instruments.get(order.instrument());
+        instrument.moveReference(lastTimestamp);
         if (order.quantity() <= 0) {
             return Reason.INVALID_QUANTITY;
         }
         boolean market = order.type() == OrderType.MARKET;
         if (market ? order.price() != 0 : order.price() <= 0) {
             return Reason.INVALID_PRICE;
+        }
+        if (market && instrument.isHalted()) {
+            return Reason.HALTED;
         }
         if (order.price() > Long.MAX_VALUE / order.quantity()) { // price × quantity would not fit in a long
             return Reason.OVERFLOW;
@@ -119,15 +159,18 @@ public final class Engine {
             return order.quantity() <= account.shares(order.instrument()) ? Reason.NONE : Reason.INSUFFICIENT_SHARES;
         }
         long cost = market
-                ? marketBuyCost(account, order.quantity(), instruments.get(order.instrument()).book)
+                ? marketBuyCost(account, order.quantity(), instrument)
                 : order.price() * order.quantity();
         return cost >= 0 && cost <= account.cash ? Reason.NONE : Reason.INSUFFICIENT_CASH;
     }
 
     /** Cost of what a market buy would fill right now, or -1 if the account cannot pay for it. */
-    private static long marketBuyCost(Account account, long quantity, OrderBook book) {
+    private static long marketBuyCost(Account account, long quantity, Instrument instrument) {
         long cost = 0;
-        for (PriceLevel level : book.side(Side.SELL).values()) {
+        for (PriceLevel level : instrument.book.side(Side.SELL).values()) {
+            if (!instrument.allowsTradeAt(level.price)) {
+                return cost;
+            }
             for (Order maker = level.first; maker != null; maker = maker.next) {
                 if (quantity == 0 || maker.account == account) {
                     return cost;
@@ -144,20 +187,22 @@ public final class Engine {
         return cost;
     }
 
-    private static void reserve(Account account, PlaceOrder order, OrderBook book) {
+    private static void reserve(Account account, PlaceOrder order, Instrument instrument) {
         if (order.side() == Side.SELL) {
             account.addShares(order.instrument(), -order.quantity());
             account.addReservedShares(order.instrument(), order.quantity());
         } else {
             long cost = order.type() == OrderType.MARKET
-                    ? marketBuyCost(account, order.quantity(), book)
+                    ? marketBuyCost(account, order.quantity(), instrument)
                     : order.price() * order.quantity();
             account.cash -= cost;
             account.reservedCash += cost;
         }
     }
 
-    private Result match(long sequence, Account taker, PlaceOrder order, OrderBook book, Consumer<Event> events) {
+    private Result match(
+            long sequence, Account taker, PlaceOrder order, Instrument instrument, Consumer<Event> events) {
+        OrderBook book = instrument.book;
         boolean market = order.type() == OrderType.MARKET;
         Side opposite = order.side().opposite();
         long remaining = order.quantity();
@@ -165,10 +210,16 @@ public final class Engine {
         int trades = 0;
         Reason cancelled = Reason.NONE;
 
-        while (remaining > 0) {
+        // While halted, orders only collect; the book may then be crossed until the auction.
+        while (remaining > 0 && !instrument.isHalted()) {
             PriceLevel level = book.best(opposite);
             if (level == null || !market && !OrderBook.crosses(order.side(), order.price(), level)) {
                 cancelled = market ? Reason.NO_LIQUIDITY : Reason.NONE;
+                break;
+            }
+            if (!instrument.allowsTradeAt(level.price)) {
+                halt(order.instrument(), events);
+                cancelled = market ? Reason.HALTED : Reason.NONE;
                 break;
             }
             Order maker = level.first;
@@ -187,7 +238,7 @@ public final class Engine {
             }
             remaining -= quantity;
             filledValue += maker.price * quantity;
-            instruments.get(order.instrument()).lastPrice = maker.price;
+            instrument.lastPrice = maker.price;
 
             events.accept(new Event.Trade(
                     trades++, order.instrument(), maker.price, quantity,
@@ -215,17 +266,104 @@ public final class Engine {
         return new Result(sequence, true, cancelled, order.quantity() - remaining, filledValue, resting);
     }
 
+    // ---------------------------------------------------------------- halts and auctions
+
+    private void halt(int id, Consumer<Event> events) {
+        Instrument instrument = instruments.get(id);
+        instrument.auctionEnds = lastTimestamp + instrument.auctionMillis;
+        events.accept(new Event.PhaseChanged(id, instrument.auctionEnds, instrument.referencePrice));
+    }
+
+    private Result reopen(long sequence, long timestamp, Reopen command, Consumer<Event> events) {
+        int id = command.instrument();
+        if (id < 0 || id >= instruments.size()) {
+            return Result.rejected(sequence, Reason.UNKNOWN_INSTRUMENT);
+        }
+        Instrument instrument = instruments.get(id);
+        if (!instrument.isHalted()) {
+            return Result.rejected(sequence, Reason.NOT_HALTED);
+        }
+        if (timestamp < instrument.auctionEnds) {
+            return Result.rejected(sequence, Reason.TOO_EARLY);
+        }
+
+        int trades = 0;
+        // Once is enough, unless self-matches were cancelled: that can leave the book crossed at another price.
+        for (Auction.Clearing clearing; (clearing = clearing(id)).quantity() > 0; ) {
+            trades = uncross(id, clearing.price(), trades, events);
+        }
+
+        PriceLevel bid = instrument.book.best(Side.BUY);
+        PriceLevel ask = instrument.book.best(Side.SELL);
+        if (trades > 0) {
+            instrument.referencePrice = instrument.lastPrice;
+        } else if (bid != null && ask != null) {
+            instrument.referencePrice = bid.price + (ask.price - bid.price) / 2;
+        } else if (bid != null || ask != null) {
+            instrument.referencePrice = bid != null ? bid.price : ask.price;
+        }
+        instrument.referenceSince = timestamp;
+        instrument.auctionEnds = 0;
+        events.accept(new Event.PhaseChanged(id, 0, instrument.referencePrice));
+        return Result.ok(sequence);
+    }
+
+    private Auction.Clearing clearing(int id) {
+        return Auction.clear(depth(id, Side.BUY), depth(id, Side.SELL), instruments.get(id).referencePrice);
+    }
+
+    /** Trades everything that crosses at one price, best and oldest orders first. */
+    private int uncross(int id, long price, int trades, Consumer<Event> events) {
+        Instrument instrument = instruments.get(id);
+        while (true) {
+            PriceLevel bids = instrument.book.best(Side.BUY);
+            PriceLevel asks = instrument.book.best(Side.SELL);
+            if (bids == null || asks == null || bids.price < price || asks.price > price) {
+                return trades;
+            }
+            Order buy = bids.first;
+            Order sell = asks.first;
+            Order newer = buy.id > sell.id ? buy : sell;
+            Order older = newer == buy ? sell : buy;
+            if (buy.account == sell.account) {
+                cancelResting(newer, Reason.SELF_MATCH, events);
+                continue;
+            }
+            long quantity = Math.min(buy.remaining, sell.remaining);
+            exchange(buy.account, buy.price, sell.account, id, price, quantity);
+            for (Order order : List.of(buy, sell)) {
+                order.level.reduce(order, quantity);
+            }
+            instrument.lastPrice = price;
+            events.accept(new Event.Trade(
+                    trades++, id, price, quantity, older.id, older.account.id, newer.id, newer.account.id, newer.side));
+            for (Order order : List.of(buy, sell)) {
+                if (order.remaining == 0) {
+                    instrument.book.remove(order);
+                    order.account.openOrders.remove(order.id);
+                }
+                emitLevel(id, order.side, order == buy ? bids : asks, events);
+                emitBalances(order.account, id, events);
+            }
+        }
+    }
+
     /** Moves cash and shares for one fill, at the maker's price. */
     private static void settle(Side takerSide, Account taker, long takerLimit, Order maker, long quantity) {
         Account buyer = takerSide == Side.BUY ? taker : maker.account;
         Account seller = takerSide == Side.BUY ? maker.account : taker;
         long buyerLimit = takerSide == Side.BUY ? takerLimit : maker.price;
 
+        exchange(buyer, buyerLimit, seller, maker.instrument, maker.price, quantity);
+    }
+
+    private static void exchange(
+            Account buyer, long buyerLimit, Account seller, int instrument, long price, long quantity) {
         buyer.reservedCash -= buyerLimit * quantity;
-        buyer.cash += (buyerLimit - maker.price) * quantity; // the fill was cheaper than reserved
-        buyer.addShares(maker.instrument, quantity);
-        seller.addReservedShares(maker.instrument, -quantity);
-        seller.cash += maker.price * quantity;
+        buyer.cash += (buyerLimit - price) * quantity; // the fill was cheaper than reserved
+        buyer.addShares(instrument, quantity);
+        seller.addReservedShares(instrument, -quantity);
+        seller.cash += price * quantity;
     }
 
     private static void release(Account account, int instrument, Side side, long price, long quantity) {
@@ -273,7 +411,15 @@ public final class Engine {
         if (instruments.stream().anyMatch(i -> i.symbol.equals(list.symbol()))) {
             return Result.rejected(sequence, Reason.DUPLICATE_SYMBOL);
         }
-        instruments.add(new Instrument(list.symbol(), list.name()));
+        if (list.bandBasisPoints() < 0 || list.auctionMillis() < 0
+                || list.bandBasisPoints() > 0 && list.referencePrice() <= 0) {
+            return Result.rejected(sequence, Reason.INVALID_AMOUNT);
+        }
+        Instrument instrument =
+                new Instrument(list.symbol(), list.name(), list.bandBasisPoints(), list.auctionMillis());
+        instrument.referencePrice = list.referencePrice();
+        instrument.referenceSince = lastTimestamp;
+        instruments.add(instrument);
         events.accept(new Event.InstrumentListed(instruments.size() - 1, list.symbol(), list.name()));
         return Result.ok(sequence);
     }
@@ -348,7 +494,8 @@ public final class Engine {
     public List<View.Instrument> instruments() {
         List<View.Instrument> views = new ArrayList<>();
         for (Instrument instrument : instruments) {
-            views.add(new View.Instrument(views.size(), instrument.symbol, instrument.name, instrument.lastPrice));
+            views.add(new View.Instrument(views.size(), instrument.symbol, instrument.name, instrument.lastPrice,
+                    instrument.referencePrice, instrument.auctionEnds));
         }
         return views;
     }

@@ -1,6 +1,7 @@
 package exchange.market;
 
 import exchange.engine.AccountKind;
+import exchange.engine.Auction;
 import exchange.engine.Command;
 import exchange.engine.Engine;
 import exchange.engine.Event;
@@ -28,6 +29,7 @@ public final class Rewind {
         for (Event event : moment.events()) {
             switch (event) {
                 case Event.OrderAccepted e -> shown = e.instrument();
+                case Event.PhaseChanged e -> shown = e.instrument();
                 case Event.LevelChanged e -> {
                     shown = e.instrument();
                     changed.add(new Messages.LevelChange(
@@ -50,6 +52,8 @@ public final class Rewind {
             case null -> null;
             case Command.ListInstrument c ->
                     step("LIST", null, c.symbol(), null, null, 0, 0, 0, result);
+            case Command.Reopen c -> step("REOPEN", null, Market.LISTINGS.get(c.instrument()).symbol(),
+                    null, null, 0, 0, 0, result);
             case Command.OpenAccount c ->
                     step("OPEN", c.kind() == AccountKind.BOT ? c.name() : name(engine, result.sequence(), viewer),
                             null, null, null, 0, 0, 0, result);
@@ -83,16 +87,21 @@ public final class Rewind {
         List<View.Instrument> listed = engine.instruments();
         if (instrument >= listed.size()) {
             return new Messages.Book(instrument, listing.symbol(), listing.name(), listing.openingPrice(),
-                    listing.openingPrice(), List.of(), List.of());
+                    listing.openingPrice(), List.of(), List.of(), null);
         }
         long traded = listed.get(instrument).lastPrice();
+        List<View.Level> bids = engine.depth(instrument, Side.BUY);
+        List<View.Level> asks = engine.depth(instrument, Side.SELL);
+        long ends = listed.get(instrument).auctionEnds();
+        Auction.Clearing clearing = Auction.clear(bids, asks, listed.get(instrument).referencePrice());
         return new Messages.Book(instrument, listing.symbol(), listing.name(),
                 traded > 0 ? traded : listing.openingPrice(), listing.openingPrice(),
-                levels(engine, instrument, Side.BUY), levels(engine, instrument, Side.SELL));
+                levels(bids), levels(asks),
+                ends == 0 ? null : new Messages.Halt(instrument, ends, clearing.price(), clearing.quantity()));
     }
 
-    private static List<Messages.Level> levels(Engine engine, int instrument, Side side) {
-        return engine.depth(instrument, side).stream()
+    private static List<Messages.Level> levels(List<View.Level> levels) {
+        return levels.stream()
                 .map(level -> new Messages.Level(level.price(), level.quantity(), level.orders())).toList();
     }
 }

@@ -18,8 +18,18 @@ public final class Messages {
 
     public record Trade(long id, int instrument, long price, long quantity, Side takerSide, long time) {}
 
+    /** @param halt null while the instrument trades normally */
     public record Book(int instrument, String symbol, String name, long lastPrice, long openingPrice,
-            List<Level> bids, List<Level> asks) {}
+            List<Level> bids, List<Level> asks, Halt halt) {}
+
+    /**
+     * A pause in trading, or the end of one.
+     *
+     * @param ends     when it may reopen, or 0 if it just did
+     * @param price    where it would reopen with the orders so far
+     * @param quantity how much would trade there; 0 if nothing crosses yet
+     */
+    public record Halt(int instrument, long ends, long price, long quantity) {}
 
     /** The full public state, plus which server process this is and how it recovered. */
     public record Snapshot(String type, long sequence, String processId, DataDirectory.Report recovery,
@@ -27,7 +37,8 @@ public final class Messages {
 
     public record LevelChange(int instrument, Side side, long price, long quantity, int orders) {}
 
-    public record Update(String type, long previous, long sequence, List<LevelChange> levels, List<Trade> trades) {}
+    public record Update(String type, long previous, long sequence, List<LevelChange> levels, List<Trade> trades,
+            List<Halt> halts) {}
 
     /** Sent when nothing changes, so that clients can tell a quiet market from a dead connection. */
     public record Heartbeat(String type, long sequence) {}

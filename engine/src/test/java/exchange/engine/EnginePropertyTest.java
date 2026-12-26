@@ -30,6 +30,7 @@ import net.jqwik.api.statistics.Statistics;
  */
 class EnginePropertyTest {
     private static final int INSTRUMENTS = 2;
+    private static final long STEP_MILLIS = 1_000;
 
     /** A command described relative to what exists when it runs, so shrinking keeps it meaningful. */
     sealed interface Step {
@@ -45,6 +46,8 @@ class EnginePropertyTest {
         record Open(AccountKind kind, long cash, long shares, int keyLimit) implements Step {}
 
         record Close(int account) implements Step {}
+
+        record Reopen(int instrument) implements Step {}
     }
 
     /** Turns steps into concrete commands. */
@@ -70,6 +73,7 @@ class EnginePropertyTest {
                     long account = s.account % 4 == 0 ? pick(accounts, s.account) : target.account;
                     yield new CancelOrder(account, new UUID(0, ++keys), target.order);
                 }
+                case Step.Reopen s -> new Command.Reopen(s.instrument);
                 case Step.Retry s -> sent.isEmpty() ? new CloseAccount(-1) : pick(sent, s.command);
                 case Step.ReuseKey s -> {
                     if (sent.isEmpty()) {
@@ -100,7 +104,7 @@ class EnginePropertyTest {
         }
     }
 
-    @Property(tries = 1000, edgeCases = EdgeCasesMode.NONE)
+    @Property(tries = 1500, edgeCases = EdgeCasesMode.NONE)
     void matchesTheReferenceEngineAndKeepsEveryInvariant(@ForAll("streams") List<Step> steps) {
         Engine engine = new Engine();
         ReferenceEngine reference = new ReferenceEngine();
@@ -109,17 +113,23 @@ class EnginePropertyTest {
 
         for (Command command : opening()) {
             engine.apply(engine.lastSequence() + 1, 0, command, events::add);
-            reference.apply(command);
+            reference.apply(0, command);
             script.ran(command, engine.lastSequence());
         }
 
         for (Step step : steps) {
             Command command = script.next(step);
-            Result actual = engine.apply(engine.lastSequence() + 1, 0, command, events::add);
-            Result expected = reference.apply(command);
+            long time = engine.lastSequence() * STEP_MILLIS;
+            Result actual = engine.apply(engine.lastSequence() + 1, time, command, events::add);
+            Result expected = reference.apply(time, command);
             script.ran(command, engine.lastSequence());
 
             assertEquals(expected, actual, () -> "Result of " + command);
+            if (command instanceof Command.Reopen && actual.accepted()) {
+                Statistics.label("auctions").collect(!events.stream().anyMatch(Event.Trade.class::isInstance)
+                        ? "nothing crossed"
+                        : events.stream().anyMatch(Event.OrderCancelled.class::isInstance) ? "self-match" : "traded");
+            }
             Statistics.collect(actual.filledQuantity() > 0 ? "TRADED" : "NOT TRADED", actual.reason());
             assertSameTrades(reference, events);
             assertSameState(reference, engine);
@@ -129,11 +139,18 @@ class EnginePropertyTest {
         Statistics.coverage(coverage -> {
             for (Reason reason : List.of(
                     Reason.SELF_MATCH, Reason.NO_LIQUIDITY, Reason.INSUFFICIENT_CASH, Reason.INSUFFICIENT_SHARES,
-                    Reason.KEY_REUSED, Reason.COMMAND_LIMIT, Reason.UNKNOWN_ACCOUNT, Reason.UNKNOWN_ORDER)) {
+                    Reason.KEY_REUSED, Reason.COMMAND_LIMIT, Reason.UNKNOWN_ACCOUNT, Reason.UNKNOWN_ORDER,
+                    Reason.HALTED, Reason.NOT_HALTED, Reason.TOO_EARLY)) {
                 coverage.check("NOT TRADED", reason).count(count -> count > 100);
             }
             coverage.check("TRADED", Reason.SELF_MATCH).count(count -> count > 100);
             coverage.check("TRADED", Reason.NONE).count(count -> count > 10_000);
+            coverage.check("TRADED", Reason.HALTED).count(count -> count > 100);
+        });
+        Statistics.label("auctions").coverage(coverage -> {
+            coverage.check("traded").count(count -> count > 500);
+            coverage.check("self-match").count(count -> count > 100);
+            coverage.check("nothing crossed").count(count -> count > 100);
         });
     }
 
@@ -164,7 +181,7 @@ class EnginePropertyTest {
                 replayed = StateCodec.read(state);
                 assertArrayEquals(state, StateCodec.write(replayed));
             }
-            replayed.apply(i + 1, i, CommandCodec.read(ByteBuffer.wrap(log.get(i))), replayedEvents::add);
+            replayed.apply(i + 1, i * STEP_MILLIS, CommandCodec.read(ByteBuffer.wrap(log.get(i))), replayedEvents::add);
         }
         assertEquals(liveEvents, replayedEvents);
         assertEquals(StateCodec.hash(live), StateCodec.hash(replayed));
@@ -174,13 +191,13 @@ class EnginePropertyTest {
         BinaryWriter out = new BinaryWriter();
         CommandCodec.write(command, out);
         log.add(out.toByteArray());
-        engine.apply(engine.lastSequence() + 1, log.size() - 1, command, events::add);
+        engine.apply(engine.lastSequence() + 1, (log.size() - 1) * STEP_MILLIS, command, events::add);
     }
 
     private static List<Command> opening() {
         return List.of(
                 new ListInstrument("AAA", "First"),
-                new ListInstrument("BBB", "Second"),
+                new ListInstrument("BBB", "Second", 4, 5_000, 8 * STEP_MILLIS), // halts outside 2 to 6
                 new OpenAccount(AccountKind.BOT, "a", 500, List.of(60L, 60L), 5),
                 new OpenAccount(AccountKind.GUEST, "b", 300, List.of(40L), 60),
                 new OpenAccount(AccountKind.BOT, "c", 100, List.of(20L, 90L), 100));
@@ -207,6 +224,12 @@ class EnginePropertyTest {
                         engine.restingOrders(i, side).stream()
                                 .map(o -> Tuple.of(o.id(), o.account(), o.price(), o.remaining())).toList());
             }
+        }
+        for (View.Instrument instrument : engine.instruments()) {
+            long[] phase = reference.phases.get(instrument.id());
+            assertEquals(phase[ReferenceEngine.ENDS], instrument.auctionEnds());
+            assertEquals(phase[ReferenceEngine.REFERENCE], instrument.referencePrice());
+            assertEquals(phase[ReferenceEngine.LAST], instrument.lastPrice());
         }
         assertEquals(
                 List.copyOf(reference.accounts.keySet()), engine.accounts().stream().map(View.Account::id).toList());
@@ -240,7 +263,7 @@ class EnginePropertyTest {
             assertEquals(engine.sharesIssued(i), shares[i], "shares are conserved");
             List<View.Level> bids = engine.depth(i, Side.BUY);
             List<View.Level> asks = engine.depth(i, Side.SELL);
-            if (!bids.isEmpty() && !asks.isEmpty()) {
+            if (engine.instruments().get(i).auctionEnds() == 0 && !bids.isEmpty() && !asks.isEmpty()) {
                 assertTrue(bids.getFirst().price() < asks.getFirst().price(), "book is crossed");
             }
             for (Side side : Side.values()) {
@@ -279,9 +302,10 @@ class EnginePropertyTest {
                         Arbitraries.integers().between(1, 30))
                 .as(Step.Open::new);
         Arbitrary<Step> close = index.map(Step.Close::new);
+        Arbitrary<Step> reopen = Arbitraries.integers().between(0, INSTRUMENTS - 1).map(Step.Reopen::new);
         return Arbitraries.frequencyOf(
-                        Tuple.of(20, place), Tuple.of(6, cancel), Tuple.of(2, retry),
-                        Tuple.of(1, reuse), Tuple.of(1, open), Tuple.of(1, close))
+                        Tuple.of(24, place), Tuple.of(6, cancel), Tuple.of(2, retry),
+                        Tuple.of(1, reuse), Tuple.of(1, open), Tuple.of(1, close), Tuple.of(4, reopen))
                 .list().ofMinSize(1).ofMaxSize(300)
                 // The default favours short lists, which rarely build up an interesting book.
                 .withSizeDistribution(RandomDistribution.uniform());

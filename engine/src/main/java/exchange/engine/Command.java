@@ -9,8 +9,24 @@ import java.util.UUID;
  */
 public sealed interface Command {
 
-    /** Adds a tradable instrument. Its ID is its position in listing order, starting at 0. */
-    record ListInstrument(String symbol, String name) implements Command {}
+    /**
+     * Adds a tradable instrument. Its ID is its position in listing order, starting at 0.
+     *
+     * @param referencePrice  what the first price moves are measured against
+     * @param bandBasisPoints how far a trade may be from the reference price, in hundredths of a percent,
+     *                        before trading halts; 0 means never
+     * @param auctionMillis   how long a halt collects orders before it can reopen
+     */
+    record ListInstrument(String symbol, String name, long referencePrice, int bandBasisPoints, long auctionMillis)
+            implements Command {
+        /** Without price limits. */
+        public ListInstrument(String symbol, String name) {
+            this(symbol, name, 0, 0, 0);
+        }
+    }
+
+    /** Ends a halt that has lasted long enough: matches everything that crosses at one price. */
+    record Reopen(int instrument) implements Command {}
 
     /**
      * Creates an account holding newly issued cash and shares. The account ID is this command's sequence.

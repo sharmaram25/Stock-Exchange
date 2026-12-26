@@ -162,6 +162,9 @@ dialog .actions .quiet { padding: 6px 12px; }
 .spread { padding: 4px 12px; margin: 3px 0; border-block: 1px solid var(--rule); color: var(--muted); text-align: right; }
 .spread b { color: var(--ink); font-weight: 500; margin-left: 6px; }
 
+.halt { padding: 6px 12px; margin: 3px 0; border-block: 2px solid var(--ink); background: var(--raised); }
+.instruments .paused { color: var(--ink); font-weight: 600; }
+
 .trades { grid-area: trades; border-top: 1px solid var(--rule); padding-top: 10px; display: flex; flex-direction: column; }
 .trades .scroll { flex: 1; padding: 0 12px; }
 .trades th, .trades td { text-align: right; padding: 1px 0; }

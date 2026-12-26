@@ -7,8 +7,13 @@ import java.util.List;
 public final class View {
     private View() {}
 
-    /** @param lastPrice price of the latest trade, or 0 before the first */
-    public record Instrument(int id, String symbol, String name, long lastPrice) {}
+    /**
+     * @param lastPrice      price of the latest trade, or 0 before the first
+     * @param referencePrice what price moves are measured against
+     * @param auctionEnds    when a halted instrument may reopen, or 0 when it trades normally
+     */
+    public record Instrument(
+            int id, String symbol, String name, long lastPrice, long referencePrice, long auctionEnds) {}
 
     public record Level(long price, long quantity, int orders) {}
 

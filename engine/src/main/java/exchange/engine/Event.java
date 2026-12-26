@@ -15,7 +15,14 @@ public sealed interface Event {
 
     record OrderRejected(long order, long account, Reason reason) implements Event {}
 
-    /** @param index position among the trades caused by the same command, starting at 0 */
+    /** @param auctionEnds when a halted instrument may reopen, or 0 when it trades normally */
+    record PhaseChanged(int instrument, long auctionEnds, long referencePrice) implements Event {}
+
+    /**
+     * In an auction both orders were waiting; the one placed later counts as the taker.
+     *
+     * @param index position among the trades caused by the same command, starting at 0
+     */
     record Trade(
             int index,
             int instrument,

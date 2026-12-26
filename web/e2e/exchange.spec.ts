@@ -101,6 +101,17 @@ test('the time machine rebuilds the past', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
+test('sweeping the book pauses trading until an auction', async ({ page }) => {
+  await join(page)
+  await page.getByRole('navigation', { name: 'Instruments' }).getByRole('button', { name: /^QUILLO/ }).click()
+  await page.getByLabel('Shares').fill('2000')
+  // Too many for the cash at hand is caught by the ticket, so this must be affordable as estimated.
+  await page.getByRole('button', { name: 'Buy 2,000 QUILLO' }).click()
+  await expect(page.getByText('Then the price moved too far and trading paused')).toBeVisible()
+  await expect(page.getByText('Trading paused.')).toBeVisible()
+  await expect(page.getByText('Trading paused.')).toBeHidden({ timeout: 25_000 })
+})
+
 test('trading works with the keyboard alone', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Start trading' }).focus()

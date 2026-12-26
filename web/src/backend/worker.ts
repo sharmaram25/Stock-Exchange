@@ -21,7 +21,8 @@ interface AccessHandle {
   flush(): void
 }
 
-const MAIN_FILE = 'commands.log'
+/** Named after the log format, so that a browser with an older log starts a new one. */
+const MAIN_FILE = 'log-v2.bin'
 const LARGEST_LOG = 64 * 1024 * 1024
 const TICK = 350
 const TICK_HIDDEN = 5_000 // the screen expects a sign of life every 9 seconds
@@ -47,7 +48,7 @@ async function openLog(preferred: string | null): Promise<{ file: string; handle
     } catch (error) {
       if ((error as DOMException).name !== 'NoModificationAllowedError') throw error
       if (Date.now() > deadline) {
-        const own = `commands-${crypto.randomUUID()}.log`
+        const own = `log-v2-${crypto.randomUUID()}.bin`
         return { file: own, handle: await attempt(own) }
       }
       await new Promise((resolve) => setTimeout(resolve, 40)) // a killed worker may still hold it for a moment
@@ -55,12 +56,12 @@ async function openLog(preferred: string | null): Promise<{ file: string; handle
   }
 }
 
-/** Logs of second tabs that were closed long ago. */
+/** Logs in an older format, and those of second tabs that were closed long ago. */
 async function removeOldLogs(directory: FileSystemDirectoryHandle) {
   for await (const [name, entry] of (directory as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle]> }).entries()) {
-    if (!/^commands-.+\.log$/.test(name)) continue
+    if (name === MAIN_FILE) continue
     try {
-      if (Date.now() - (await entry.getFile()).lastModified > DAY) await directory.removeEntry(name)
+      if (!name.startsWith('log-v2') || Date.now() - (await entry.getFile()).lastModified > DAY) await directory.removeEntry(name)
     } catch {
       // In use.
     }

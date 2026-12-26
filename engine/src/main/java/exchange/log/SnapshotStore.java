@@ -23,7 +23,7 @@ import java.util.Optional;
  */
 public final class SnapshotStore {
     private static final int MAGIC = 0x52504C53; // "RPLS"
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final int HEADER = 48;
     private static final int KEEP = 2;
 
