@@ -4,7 +4,7 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":engine"))
+    implementation(project(":market"))
     implementation(platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES))
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-websocket")

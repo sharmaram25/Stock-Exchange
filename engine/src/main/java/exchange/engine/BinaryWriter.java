@@ -50,7 +50,12 @@ public final class BinaryWriter {
 
     /** The bytes written so far. The view is only valid until the next write. */
     public ByteBuffer view(int from, int to) {
-        return buffer.slice(from, to - from);
+        return slice(buffer, from, to - from);
+    }
+
+    /** Same as {@code buffer.slice(start, length)}, in the older methods that also exist in browsers. */
+    public static ByteBuffer slice(ByteBuffer buffer, int start, int length) {
+        return buffer.duplicate().clear().position(start).limit(start + length).slice();
     }
 
     public void clear() {

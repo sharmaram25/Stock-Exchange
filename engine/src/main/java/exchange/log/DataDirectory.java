@@ -73,6 +73,11 @@ public final class DataDirectory implements Closeable {
         return directory.resolve("commands.log");
     }
 
+    /** Opens the log for a reader of its own. */
+    public LogSource openLog() throws IOException {
+        return LogReader.source(FileChannel.open(logFile(), StandardOpenOption.READ));
+    }
+
     /** Rebuilds the engine: every log record is checked, but only those after the snapshot are applied. */
     public Recovered recover() throws IOException {
         long started = System.nanoTime();

@@ -8,7 +8,8 @@ import exchange.engine.Result;
 import exchange.engine.Side;
 import exchange.server.ApiException;
 import exchange.server.ExchangeSettings;
-import exchange.server.Market;
+import exchange.market.Market;
+import exchange.market.OrderRules;
 import exchange.server.session.RateLimiter;
 import exchange.server.session.Sessions;
 import jakarta.servlet.http.HttpServletRequest;
@@ -56,11 +57,9 @@ class OrderController {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST", "Choose a listed symbol, side and type.");
         }
         long price = order.price() == null ? 0 : order.price();
-        // Fixed limits, not relative to the last trade: a retry must never be judged differently.
-        long opening = Market.LISTINGS.get(instrument).openingPrice();
-        if (order.type() == OrderType.LIMIT && (price < opening / 4 || price > opening * 4)) {
-            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "PRICE_OUT_OF_RANGE",
-                    "The price must be between %.2f and %.2f.".formatted(opening / 4 / 100.0, opening * 4 / 100.0));
+        if (order.type() == OrderType.LIMIT && !OrderRules.allowsPrice(instrument, price)) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_CONTENT, "PRICE_OUT_OF_RANGE", OrderRules.priceRange(instrument));
         }
         return execute(new Command.PlaceOrder(
                 account, key, instrument, order.side(), order.type(), price, order.quantity()));
@@ -97,28 +96,14 @@ class OrderController {
         }
         throw switch (result.reason()) {
             case UNKNOWN_ACCOUNT -> Sessions.expired();
-            case UNKNOWN_ORDER -> new ApiException(HttpStatus.NOT_FOUND, result.reason().name(), explain(result.reason()));
+            case UNKNOWN_ORDER -> new ApiException(HttpStatus.NOT_FOUND, result.reason().name(), OrderRules.explain(result.reason()));
             default -> new ApiException(
-                    HttpStatus.UNPROCESSABLE_CONTENT, result.reason().name(), explain(result.reason()));
+                    HttpStatus.UNPROCESSABLE_CONTENT, result.reason().name(), OrderRules.explain(result.reason()));
         };
     }
 
     private static ApiException unknownOutcome() {
         return new ApiException(HttpStatus.GATEWAY_TIMEOUT, "UNKNOWN_OUTCOME",
                 "No answer from the exchange. Retry with the same key to learn what happened.");
-    }
-
-    private static String explain(Reason reason) {
-        return switch (reason) {
-            case INVALID_QUANTITY -> "Quantity must be at least 1.";
-            case INVALID_PRICE -> "A limit order needs a price above zero, and a market order must not have one.";
-            case OVERFLOW -> "This order is too large.";
-            case INSUFFICIENT_CASH -> "You do not have enough available cash.";
-            case INSUFFICIENT_SHARES -> "You do not have enough available shares. Short selling is not allowed.";
-            case UNKNOWN_ORDER -> "This order is no longer open.";
-            case KEY_REUSED -> "This idempotency key was already used for a different request.";
-            case COMMAND_LIMIT -> "This guest session has used all its orders. Start a new one to keep trading.";
-            default -> "The order was rejected.";
-        };
     }
 }

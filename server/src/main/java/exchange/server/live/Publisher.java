@@ -3,6 +3,8 @@ package exchange.server.live;
 import exchange.core.EventSink;
 import exchange.core.ExchangeCore;
 import exchange.engine.Event;
+import exchange.market.MarketView;
+import exchange.market.Messages;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -140,19 +142,19 @@ public class Publisher implements EventSink {
             viewers.values().forEach(viewer -> viewer.needsSnapshot = true);
         }
         for (Batch batch; (batch = events.poll()) != null; ) {
-            if (batch.sequence() > view.sequence + 1) {
+            if (batch.sequence() > view.sequence() + 1) {
                 overflowed = true; // something was dropped, so this frame ends where the view is still right
                 break;
             }
-            if (batch.sequence() == view.sequence + 1) {
+            if (batch.sequence() == view.sequence() + 1) {
                 view.apply(batch.sequence(), batch.time(), batch.events());
             }
         }
 
-        boolean changed = view.sequence > sentSequence;
+        boolean changed = view.sequence() > sentSequence;
         boolean quiet = System.nanoTime() - lastSend > HEARTBEAT_NANOS;
         Messages.Update update = view.takeUpdate(sentSequence);
-        sentSequence = view.sequence;
+        sentSequence = view.sequence();
         rememberPrices();
         if (changed || quiet) {
             TextMessage message =
@@ -204,7 +206,7 @@ public class Publisher implements EventSink {
     }
 
     private void rememberPrices() {
-        long[] prices = new long[exchange.server.Market.LISTINGS.size()];
+        long[] prices = new long[exchange.market.Market.LISTINGS.size()];
         for (int i = 0; i < prices.length; i++) {
             prices[i] = view.lastPrice(i);
         }

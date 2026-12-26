@@ -1,9 +1,11 @@
+import { backend } from '#backend'
 import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError, type Session } from './api'
 import { Balances } from './components/Balances'
 import { BookPanel } from './components/BookPanel'
 import { Chart } from './components/Chart'
 import { CrashButton, CrashReport } from './components/Crash'
+import { TimeMachine } from './components/TimeMachine'
 import { Orders } from './components/Orders'
 import { Ticket } from './components/Ticket'
 import { UnderTheHood } from './components/UnderTheHood'
@@ -43,8 +45,30 @@ export function App() {
     }
   }, [])
 
+  const [broken, setBroken] = useState('')
+  useEffect(() => {
+    const show = (event: Event) => setBroken((event as CustomEvent<string>).detail)
+    document.addEventListener('exchange-unavailable', show)
+    return () => document.removeEventListener('exchange-unavailable', show)
+  }, [])
+
+  if (broken) {
+    return (
+      <main className="loading">
+        <div>
+          <h1>The exchange could not start in this browser</h1>
+          <p>It keeps its log in the browser's private file storage, which private windows and older browsers may not have.</p>
+          <p className="problem">{broken}</p>
+        </div>
+      </main>
+    )
+  }
   if (!market) {
-    return <main className="loading" aria-busy="true"><p>Connecting to the exchange</p></main>
+    return (
+      <main className="loading" aria-busy="true">
+        <p>{backend.edition === 'browser' ? 'Starting an exchange in your browser' : 'Connecting to the exchange'}</p>
+      </main>
+    )
   }
   const book = market.books[selected]!
   const account = session ? market.account : null
@@ -61,6 +85,7 @@ export function App() {
             command {formatCount(market.sequence)}
           </span>
         </p>
+        <TimeMachine instrument={selected} />
         <CrashButton ensureSession={async () => session !== null || join()} connected={connected} />
       </header>
 

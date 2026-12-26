@@ -1,5 +1,6 @@
 package exchange.server.live;
 
+import exchange.market.Messages;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -9,7 +10,7 @@ import exchange.engine.Command;
 import exchange.engine.OrderType;
 import exchange.engine.Side;
 import exchange.engine.View;
-import exchange.server.Market;
+import exchange.market.Market;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;

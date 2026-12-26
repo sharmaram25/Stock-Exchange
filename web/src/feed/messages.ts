@@ -23,10 +23,11 @@ export interface BookMessage {
 export interface SnapshotMessage {
   type: 'snapshot'; sequence: number; processId: string; recovery: Recovery; books: BookMessage[]; trades: Trade[]
 }
+export interface LevelChange extends Level { instrument: number; side: Side }
 /** Follows on from `previous`; anything else means a message was missed. */
 export interface UpdateMessage {
   type: 'update'; previous: number; sequence: number
-  levels: (Level & { instrument: number; side: Side })[]; trades: Trade[]
+  levels: LevelChange[]; trades: Trade[]
 }
 export interface HeartbeatMessage { type: 'heartbeat'; sequence: number }
 export interface AccountMessage {

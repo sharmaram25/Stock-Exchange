@@ -1,8 +1,6 @@
 package exchange.log;
 
-import exchange.engine.BinaryWriter;
 import exchange.engine.Command;
-import exchange.engine.CommandCodec;
 import java.io.Closeable;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -14,7 +12,7 @@ import java.nio.file.StandardOpenOption;
 /** The writing end of the log. Records are only durable once {@link #sync()} has returned. */
 public final class CommandLog implements Closeable {
     private final FileChannel channel;
-    private final BinaryWriter pending = new BinaryWriter();
+    private final LogRecords pending = new LogRecords();
     private long durableOffset;
 
     private CommandLog(FileChannel channel, long durableOffset) {
@@ -29,8 +27,7 @@ public final class CommandLog implements Closeable {
         }
         try (FileChannel channel =
                 FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
-            ByteBuffer header = ByteBuffer.allocate(LogFormat.FILE_HEADER);
-            header.putInt(LogFormat.MAGIC).putInt(LogFormat.VERSION).flip();
+            ByteBuffer header = LogRecords.fileHeader();
             while (header.hasRemaining()) {
                 channel.write(header, header.position());
             }
@@ -51,19 +48,7 @@ public final class CommandLog implements Closeable {
     }
 
     public void append(long sequence, long timestamp, Command command) {
-        int start = pending.size();
-        pending.putInt(0).putLong(sequence).putInt(0);
-        int payload = pending.size();
-        pending.putLong(timestamp);
-        CommandCodec.write(command, pending);
-
-        int length = pending.size() - payload;
-        if (length > LogFormat.MAX_PAYLOAD) {
-            throw new IllegalArgumentException("Command of " + length + " bytes is too large to log");
-        }
-        pending.setInt(start, length);
-        pending.setInt(start + 12, LogFormat.crc(pending.view(start, start + 12)));
-        pending.putInt(LogFormat.crc(pending.view(start, pending.size())));
+        pending.append(sequence, timestamp, command);
     }
 
     /**
@@ -71,7 +56,7 @@ public final class CommandLog implements Closeable {
      * a failed fsync the operating system may already have dropped the data, so a retry proves nothing.
      */
     public void sync() throws IOException {
-        ByteBuffer bytes = pending.view(0, pending.size());
+        ByteBuffer bytes = pending.bytes();
         while (bytes.hasRemaining()) {
             channel.write(bytes);
         }

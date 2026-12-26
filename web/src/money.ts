@@ -20,3 +20,9 @@ export function parseQuantity(text: string): number | null {
 
 export const formatTime = (epochMillis: number) =>
   new Date(epochMillis).toLocaleTimeString('en-GB', { hour12: false })
+
+/** "at 15:50" today, or "on Sat 2 Jan" later. */
+export const formatEnd = (epochMillis: number, now = Date.now()) =>
+  epochMillis - now < 24 * 60 * 60 * 1_000
+    ? `at ${formatTime(epochMillis).slice(0, 5)}`
+    : `on ${new Date(epochMillis).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`

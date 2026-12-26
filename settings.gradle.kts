@@ -4,4 +4,4 @@ plugins {
 }
 
 rootProject.name = "replay-exchange"
-include("engine", "server")
+include("engine", "market", "server", "browser")

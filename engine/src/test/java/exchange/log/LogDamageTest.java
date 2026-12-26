@@ -200,7 +200,7 @@ class LogDamageTest {
     // The reader is not closed, because that would close the shared channel.
     @SuppressWarnings("resource")
     private static void readAll(FileChannel file) throws IOException {
-        LogReader reader = LogReader.over(file, LogFormat.FILE_HEADER, 0);
+        LogReader reader = LogReader.over(LogReader.source(file), LogFormat.FILE_HEADER, 0);
         while (reader.next()) {
             reader.command();
         }

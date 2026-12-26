@@ -1,4 +1,5 @@
-import type { Recovery, Side } from './feed/messages'
+import { backend } from '#backend'
+import type { BookMessage, LevelChange, Recovery, Side, Trade } from './feed/messages'
 
 export interface Session { account: number; expiresAt: number }
 export interface NewOrder { symbol: string; side: Side; type: 'LIMIT' | 'MARKET'; price?: number; quantity: number }
@@ -16,6 +17,18 @@ export interface SystemStatus {
   recovery: Recovery; crashAvailableAt: number
 }
 
+/** What a past command asked for and what became of it. */
+export interface Step {
+  kind: 'LIST' | 'OPEN' | 'CLOSE' | 'PLACE' | 'CANCEL'; who: string | null; symbol: string | null
+  side: Side | null; type: 'LIMIT' | 'MARKET' | null; price: number; quantity: number; order: number
+  accepted: boolean; reason: string; filled: number; resting: number
+}
+/** The exchange just after one command. */
+export interface Moment {
+  sequence: number; earliest: number; latest: number; time: number; command: Step | null
+  book: BookMessage; changed: LevelChange[]; trades: Trade[]; hash: string
+}
+
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message)
@@ -23,19 +36,15 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: string, path: string, body?: unknown, key?: string): Promise<T> {
-  const headers: Record<string, string> = {}
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
-  if (key) headers['Idempotency-Key'] = key
-  const response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
-  const text = await response.text()
-  if (response.ok) return (text ? JSON.parse(text) : undefined) as T
+  const { status, text } = await backend.request(method, path, body, key)
+  if (status < 300) return (text ? JSON.parse(text) : undefined) as T
   let problem = { code: 'UNKNOWN', message: 'The exchange did not understand the request.' }
   try {
     problem = JSON.parse(text)
   } catch {
     // An answer from something in between, such as a proxy.
   }
-  throw new ApiError(response.status, problem.code, problem.message)
+  throw new ApiError(status, problem.code, problem.message)
 }
 
 /** No answer, or an answer that says the outcome is unknown or nothing happened yet. */
@@ -84,5 +93,7 @@ export const api = {
   candles: (symbol: string, seconds: number) =>
     request<Candle[]>('GET', `/api/candles/${symbol}?seconds=${seconds}`),
   crash: () => request<void>('POST', '/api/crash'),
+  moment: (sequence: number, instrument: number) =>
+    request<Moment>('GET', `/api/moments/${sequence}?instrument=${instrument}`),
   system: () => request<SystemStatus>('GET', '/api/system'),
 }

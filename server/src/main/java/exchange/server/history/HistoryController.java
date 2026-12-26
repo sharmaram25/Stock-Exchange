@@ -1,7 +1,7 @@
 package exchange.server.history;
 
 import exchange.server.ApiException;
-import exchange.server.Market;
+import exchange.market.Market;
 import exchange.server.session.Sessions;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;

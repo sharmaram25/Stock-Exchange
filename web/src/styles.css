@@ -55,6 +55,25 @@ dialog h2 { font-size: 18px; margin-bottom: 8px; }
 dialog .actions { display: flex; gap: 12px; margin-top: 16px; }
 dialog .actions .quiet { padding: 6px 12px; }
 
+.rewind { padding: 5px 12px; }
+.time-machine { width: min(620px, calc(100vw - 24px)); max-width: none; }
+.time-machine[open] { display: grid; gap: 10px; }
+.time-machine .title { display: flex; justify-content: space-between; align-items: center; }
+.time-machine h2 { margin: 0; }
+.time-machine input[type='range'] { width: 100%; accent-color: var(--ink); height: 28px; }
+.transport { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.transport .quiet { padding: 6px 12px; }
+.transport .quiet:disabled { color: var(--muted); }
+.transport .position { margin-left: auto; color: var(--muted); }
+.transport .position b { color: var(--ink); font-weight: 500; }
+.moment { min-height: 62px; border-block: 1px solid var(--rule); padding: 8px 0; }
+.moment .what { font-size: 17px; }
+.past-book { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.past-book caption { text-align: left; font-weight: 600; padding-bottom: 2px; }
+.past-book th, .past-book td { text-align: right; padding: 2px 0; }
+.past-book thead th { background: none; position: static; }
+.past-book tr[data-touched='true'] { background: var(--pressed); font-weight: 600; }
+
 .crash-report { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 32px; align-items: start; padding: 12px 16px; background: var(--raised); border-bottom: 1px solid var(--rule); }
 .crash-report h2 { font-size: 18px; max-width: 200px; }
 .crash-report dl { display: grid; gap: 2px; }
@@ -213,6 +232,10 @@ thead th { position: sticky; top: 0; background: var(--page); z-index: 1; }
 @media (max-width: 760px) {
   .top { flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px; }
   .link-state { order: 3; margin-left: 0; width: 100%; }
+  .top .rewind { margin-left: auto; padding: 9px 12px; }
+  .top .rewind + .crash { margin-left: 0; }
+  .past-book { gap: 12px; }
+  .transport .position { width: 100%; margin: 0; }
   .notice { order: 4; width: 100%; text-align: center; }
   .top .crash { margin-left: auto; padding: 9px 12px; }
   .crash-report { grid-template-columns: 1fr; }

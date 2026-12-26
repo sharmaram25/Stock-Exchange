@@ -1,15 +1,14 @@
-package exchange.server.live;
+package exchange.market;
 
 import exchange.engine.Engine;
 import exchange.engine.Event;
 import exchange.engine.OrderType;
 import exchange.engine.Side;
 import exchange.engine.View;
-import exchange.server.Market;
-import exchange.server.live.Messages.Fill;
-import exchange.server.live.Messages.LevelChange;
-import exchange.server.live.Messages.OpenOrder;
-import exchange.server.live.Messages.Trade;
+import exchange.market.Messages.Fill;
+import exchange.market.Messages.LevelChange;
+import exchange.market.Messages.OpenOrder;
+import exchange.market.Messages.Trade;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -24,7 +23,7 @@ import java.util.TreeMap;
  * The publisher's own copy of what clients can see, kept current from events so that building a message
  * never touches the engine. Used by the publisher thread only.
  */
-final class MarketView {
+public final class MarketView {
     private static final int RECENT_TRADES = 40;
 
     static final class Account {
@@ -54,10 +53,10 @@ final class MarketView {
     private record LevelKey(int instrument, Side side, long price) {}
 
     /** Everything needed to start a view, copied on the engine's thread. */
-    record Seed(
+    public record Seed(
             long sequence, List<View.Instrument> instruments, List<List<View.Level>> bids,
             List<List<View.Level>> asks, List<View.Account> accounts) {
-        static Seed of(Engine engine) {
+        public static Seed of(Engine engine) {
             List<List<View.Level>> bids = new ArrayList<>();
             List<List<View.Level>> asks = new ArrayList<>();
             for (View.Instrument instrument : engine.instruments()) {
@@ -70,14 +69,14 @@ final class MarketView {
 
     private final List<Book> books = new ArrayList<>();
     private final Map<Long, Account> accounts = new HashMap<>();
-    long sequence;
+    private long sequence;
 
     // Changes since the last update was sent. A level that changed many times is sent once.
     private final Map<LevelKey, LevelChange> changedLevels = new LinkedHashMap<>();
     private List<Trade> newTrades = new ArrayList<>();
     private final java.util.Set<Long> changedAccounts = new java.util.LinkedHashSet<>();
 
-    MarketView(Seed seed, MarketView earlier) {
+    public MarketView(Seed seed, MarketView earlier) {
         sequence = seed.sequence();
         for (int i = 0; i < seed.bids().size(); i++) {
             Book book = new Book();
@@ -104,7 +103,7 @@ final class MarketView {
         }
     }
 
-    void apply(long commandSequence, long time, List<Event> events) {
+    public void apply(long commandSequence, long time, List<Event> events) {
         sequence = commandSequence;
         for (Event event : events) {
             switch (event) {
@@ -144,6 +143,11 @@ final class MarketView {
         }
     }
 
+    /** Sequence of the last command applied. */
+    public long sequence() {
+        return sequence;
+    }
+
     private void trade(Event.Trade e, long commandSequence, long time) {
         // Unique, increasing, and small enough for JavaScript: no command causes 1,000 trades in practice,
         // and a clash would only affect how a browser labels list rows.
@@ -171,7 +175,7 @@ final class MarketView {
     }
 
     /** The changes since the last call. */
-    Messages.Update takeUpdate(long previous) {
+    public Messages.Update takeUpdate(long previous) {
         var update = new Messages.Update(
                 "update", previous, sequence, List.copyOf(changedLevels.values()), newTrades);
         changedLevels.clear();
@@ -179,13 +183,13 @@ final class MarketView {
         return update;
     }
 
-    java.util.Set<Long> takeChangedAccounts() {
+    public java.util.Set<Long> takeChangedAccounts() {
         var changed = java.util.Set.copyOf(changedAccounts);
         changedAccounts.clear();
         return changed;
     }
 
-    List<Messages.Book> books() {
+    public List<Messages.Book> books() {
         List<Messages.Book> result = new ArrayList<>();
         for (int i = 0; i < books.size(); i++) {
             Book book = books.get(i);
@@ -196,12 +200,12 @@ final class MarketView {
         return result;
     }
 
-    List<Trade> recentTrades() {
+    public List<Trade> recentTrades() {
         return books.stream().flatMap(book -> book.trades.stream()).toList();
     }
 
     /** Null if there is no such account. Fills are included once, then forgotten. */
-    Messages.Account takeAccount(long id) {
+    public Messages.Account takeAccount(long id) {
         Account account = accounts.get(id);
         if (account == null) {
             return null;
@@ -213,18 +217,18 @@ final class MarketView {
                 List.copyOf(account.orders.values()), fills);
     }
 
-    void forgetFills(long id) {
+    public void forgetFills(long id) {
         Account account = accounts.get(id);
         if (account != null) {
             account.fills.clear();
         }
     }
 
-    boolean hasAccount(long id) {
+    public boolean hasAccount(long id) {
         return accounts.containsKey(id);
     }
 
-    long lastPrice(int instrument) {
+    public long lastPrice(int instrument) {
         return books.get(instrument).lastPrice;
     }
 

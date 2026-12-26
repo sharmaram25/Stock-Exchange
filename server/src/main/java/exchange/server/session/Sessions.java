@@ -7,7 +7,7 @@ import exchange.engine.Result;
 import exchange.engine.View;
 import exchange.server.ApiException;
 import exchange.server.ExchangeSettings;
-import exchange.server.Market;
+import exchange.market.Market;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Arrays;

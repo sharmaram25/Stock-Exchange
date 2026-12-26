@@ -11,7 +11,7 @@ async function join(page: Page) {
 async function crash(page: Page) {
   await page.getByRole('button', { name: 'Crash the exchange' }).click()
   await page.getByRole('button', { name: 'Kill it' }).click()
-  await expect(page.getByRole('status').filter({ hasText: 'The server process was killed' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: /^The (server process|engine) was killed$/ })).toBeVisible()
 }
 
 const report = (page: Page) => page.getByRole('region', { name: 'Crash report' })
@@ -64,6 +64,41 @@ test('an order sent while the server is down runs exactly once', async ({ page }
   const rows = page.getByRole('region', { name: 'Order list' }).getByRole('row')
   await expect(rows).toHaveCount(2) // the heading and one order
   await expect(rows.nth(1)).toContainText('Filled')
+})
+
+test('the time machine rebuilds the past', async ({ page }) => {
+  await join(page)
+  await page.getByRole('radio', { name: 'Limit' }).check()
+  await page.getByLabel('Limit price').fill('100.00')
+  await page.getByRole('button', { name: 'Buy 10 NIMBLO' }).click()
+  await expect(page.getByText('10 waiting in the book at 100.00.')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Time machine' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Time machine' })
+  const what = dialog.locator('.what')
+  await expect(what).toBeVisible()
+  // Our order is one of the last commands.
+  await expect(async () => {
+    if (!(await what.textContent())!.startsWith('You sent an order')) {
+      await dialog.getByRole('button', { name: 'Back one' }).click()
+    }
+    await expect(what).toHaveText('You sent an order to buy 10 NIMBLO at 100.00 or better.', { timeout: 150 })
+  }).toPass({ intervals: [10], timeout: 30_000 })
+  await expect(dialog.getByText('10 waiting in the book.')).toBeVisible()
+
+  // Going away and coming back must give the very same state.
+  const hash = () => dialog.locator('code').getAttribute('title')
+  const before = await hash()
+  await expect(async () => { // ours may be the newest command until a bot sends the next one
+    await dialog.getByRole('button', { name: 'Forward one' }).click()
+    await expect.poll(hash, { timeout: 300 }).not.toBe(before)
+  }).toPass({ timeout: 15_000 })
+  await dialog.getByRole('button', { name: 'Back one' }).click()
+  await expect.poll(hash).toBe(before)
+
+  const scan = await new AxeBuilder({ page }).include('.time-machine').analyze()
+  expect(scan.violations.map((violation) => violation.id)).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
 test('trading works with the keyboard alone', async ({ page }) => {

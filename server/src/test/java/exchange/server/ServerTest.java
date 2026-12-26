@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import exchange.market.Market;
 import exchange.engine.Side;
 import exchange.engine.StateCodec;
 import exchange.engine.View;
@@ -182,6 +183,29 @@ class ServerTest {
     }
 
     // ------------------------------------------------------------ history
+
+    @Test
+    void anyRecentMomentCanBeRebuilt() throws Exception {
+        Guest guest = Guest.join(server.port);
+        Guest other = Guest.join(server.port);
+        long order = guest.limit(UUID.randomUUID(), "NIMBLO", "BUY", 10_000, 3).body().get("orderId").asLong();
+
+        JsonNode mine = guest.get("/api/moments/" + order + "?instrument=2").body();
+        assertEquals("PLACE", mine.get("command").get("kind").asString());
+        assertEquals("you", mine.get("command").get("who").asString());
+        assertEquals("NIMBLO", mine.get("book").get("symbol").asString());
+        assertEquals(10_000, mine.get("changed").get(0).get("price").asLong());
+
+        // The same moment for someone else, who must not learn whose order it was.
+        JsonNode theirs = other.get("/api/moments/" + order).body();
+        assertEquals("a guest", theirs.get("command").get("who").asString());
+        assertEquals(mine.get("hash"), theirs.get("hash"));
+
+        assertEquals(order - 1, guest.get("/api/moments/" + (order - 1)).body().get("sequence").asLong());
+        JsonNode newest = guest.get("/api/moments/999999999").body();
+        assertEquals(newest.get("latest"), newest.get("sequence"));
+        assertEquals(400, guest.get("/api/moments/5?instrument=9").status());
+    }
 
     @Test
     void historyRebuiltFromTheLogIsIdentical() throws Exception {

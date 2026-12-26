@@ -1,4 +1,6 @@
+import { backend } from '#backend'
 import { useSyncExternalStore } from 'react'
+import type { Socket } from '../backend/backend'
 import { type Crash, recover } from './crash'
 import { apply, type Market } from './market'
 import type { Message } from './messages'
@@ -16,7 +18,7 @@ const SILENCE_LIMIT = 9_000 // the server sends something at least every 3 secon
 class Feed {
   private state: FeedState = { market: null, connected: false, crash: loadCrash() }
   private readonly listeners = new Set<() => void>()
-  private socket: WebSocket | null = null
+  private socket: Socket | null = null
   private attempts = 0
   private resyncing = false
   private watchdog = 0
@@ -42,11 +44,11 @@ class Feed {
 
   private connect() {
     const old = this.socket
-    const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`)
+    const socket = backend.open()
     this.socket = socket
     old?.close()
     socket.onmessage = (event) => {
-      if (this.socket === socket) this.receive(JSON.parse(event.data as string) as Message)
+      if (this.socket === socket) this.receive(JSON.parse(event.data) as Message)
     }
     socket.onclose = () => {
       if (this.socket !== socket) return

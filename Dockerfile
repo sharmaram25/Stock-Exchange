@@ -10,6 +10,8 @@ WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle/ gradle/
 COPY engine/build.gradle.kts engine/
+COPY market/build.gradle.kts market/
+COPY browser/build.gradle.kts browser/
 COPY server/build.gradle.kts server/
 # Downloading is a step of its own, so it can be retried and is reused when only source files change.
 RUN for wait in 15 45 90 0; do \
@@ -17,6 +19,7 @@ RUN for wait in 15 45 90 0; do \
         echo "Download failed, next try in $wait s"; sleep $wait; \
     done; exit 1
 COPY engine/ engine/
+COPY market/ market/
 COPY server/ server/
 COPY --from=web /web/dist web/dist
 RUN ./gradlew -q :server:bootJar --no-daemon --offline

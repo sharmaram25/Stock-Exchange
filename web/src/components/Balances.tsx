@@ -1,7 +1,7 @@
 import type { Session } from '../api'
 import type { Book } from '../feed/market'
 import type { AccountMessage } from '../feed/messages'
-import { formatCash, formatCount, formatTime } from '../money'
+import { formatCash, formatCount, formatEnd } from '../money'
 
 export function Balances({ books, account, session }: {
   books: readonly Book[]; account: AccountMessage | null; session: Session
@@ -35,7 +35,7 @@ export function Balances({ books, account, session }: {
           <tr><th scope="row">Total value</th><td colSpan={2}>{formatCash(total)}</td></tr>
         </tfoot>
       </table>
-      <p className="aside">Guest {session.account}, ends at {formatTime(session.expiresAt).slice(0, 5)}</p>
+      <p className="aside">Guest {session.account}, ends {formatEnd(session.expiresAt)}</p>
     </section>
   )
 }

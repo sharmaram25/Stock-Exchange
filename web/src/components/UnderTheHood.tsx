@@ -1,3 +1,4 @@
+import { backend } from '#backend'
 import { useEffect, useState } from 'react'
 import { api, type SystemStatus } from '../api'
 import { formatCount } from '../money'
@@ -22,6 +23,9 @@ export function UnderTheHood({ processId }: { processId: string }) {
   return (
     <section className="hood" aria-label="Under the hood">
       <h2>Under the hood</h2>
+      {backend.edition === 'browser' && (
+        <p>The Java engine runs in this browser, compiled to JavaScript. Its log is a file only you have.</p>
+      )}
       <dl>
         <div><dt>Commands logged</dt><dd>{formatCount(status.sequence)}</dd></div>
         <div><dt>Waiting in queue</dt><dd>{formatCount(status.queued)}</dd></div>

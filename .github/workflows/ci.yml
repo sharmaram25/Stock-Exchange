@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [engine, server]
+        module: [engine, server, browser]
     name: ${{ matrix.module }} tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -47,16 +47,33 @@ jobs:
         working-directory: web
       - run: npm test
         working-directory: web
-      - run: npm run build
+      - run: ./gradlew :browser:generateJavaScript :server:testClasses
+      - run: npm run build && npm run build:browser
         working-directory: web
       - run: npx playwright install --with-deps --only-shell chromium
         working-directory: web
-      - run: ./gradlew :server:testClasses
       - run: npm run e2e
         working-directory: web
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: web/dist-browser }
       - uses: actions/upload-artifact@v7
         if: failure()
         with: { name: browser-traces, path: web/test-results }
+
+  # The browser edition, once everything that could be wrong with it has been tested.
+  pages:
+    name: publish the live demo
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [java, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { pages: write, id-token: write }
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
 
   docker:
     name: docker compose, crash and recover

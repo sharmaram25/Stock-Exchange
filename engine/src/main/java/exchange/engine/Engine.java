@@ -112,8 +112,7 @@ public final class Engine {
         if (market ? order.price() != 0 : order.price() <= 0) {
             return Reason.INVALID_PRICE;
         }
-        if (!market && Math.multiplyHigh(order.price(), order.quantity()) != 0
-                || order.price() * order.quantity() < 0) {
+        if (order.price() > Long.MAX_VALUE / order.quantity()) { // price × quantity would not fit in a long
             return Reason.OVERFLOW;
         }
         if (order.side() == Side.SELL) {

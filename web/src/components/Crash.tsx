@@ -1,7 +1,10 @@
+import { backend } from '#backend'
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../api'
 import { type Crash, verdict } from '../feed/crash'
 import { formatCount } from '../money'
+
+const inBrowser = backend.edition === 'browser'
 
 export function CrashButton({ ensureSession, connected }: { ensureSession: () => Promise<boolean>; connected: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -38,12 +41,20 @@ export function CrashButton({ ensureSession, connected }: { ensureSession: () =>
         Crash the exchange
       </button>
       <dialog ref={dialog} aria-labelledby="crash-title">
-        <h2 id="crash-title">Kill the server process?</h2>
-        <p>
-          This halts the Java process for everyone, with no shutdown and nothing saved first. Orders that were
-          answered are already on disk. The server restarts, replays its log, and your browser checks that the
-          state is exactly the same.
-        </p>
+        <h2 id="crash-title">Kill the {inBrowser ? 'engine' : 'server process'}?</h2>
+        {inBrowser ? (
+          <p>
+            This ends the engine's thread on the spot, with no shutdown and nothing saved first. Orders that were
+            answered are already in the log. A new engine starts, replays that log, and this page checks that the
+            state is exactly the same.
+          </p>
+        ) : (
+          <p>
+            This halts the Java process for everyone, with no shutdown and nothing saved first. Orders that were
+            answered are already on disk. The server restarts, replays its log, and your browser checks that the
+            state is exactly the same.
+          </p>
+        )}
         <p role="alert" className="problem">{problem}</p>
         <div className="actions">
           <button className="crash" disabled={busy} onClick={crash}>Kill it</button>
@@ -70,7 +81,7 @@ export function CrashReport({ crash, onDismiss }: { crash: Crash; onDismiss: () 
   return (
     <section className="crash-report" data-result={result} aria-label="Crash report">
       <h2 role="status">
-        {result === 'waiting' && 'The server process was killed'}
+        {result === 'waiting' && `The ${inBrowser ? 'engine' : 'server process'} was killed`}
         {result === 'match' && '✓ Recovered with nothing lost'}
         {result === 'mismatch' && '✕ The state after recovery is different'}
       </h2>
@@ -83,14 +94,14 @@ export function CrashReport({ crash, onDismiss }: { crash: Crash; onDismiss: () 
               <dd>command {formatCount(recovery.lastSequence)}</dd>
               <dd><Hash value={recovery.hash} /></dd>
             </>
-          ) : <dd>waiting for a new process, {seconds(Math.max(0, now - crash.at))}</dd>}
+          ) : <dd>waiting for a new {inBrowser ? 'engine' : 'process'}, {seconds(Math.max(0, now - crash.at))}</dd>}
         </div>
       </dl>
       {crash.recovered && recovery && (
         <p>
           Replayed {formatCount(recovery.replayed)} commands{recovery.snapshotSequence > 0
             && ` after the snapshot at ${formatCount(recovery.snapshotSequence)}`} in {recovery.millis.toFixed(0)} ms.
-          Offline for {seconds(crash.recovered.downMillis)}, mostly restarting Java.
+          Offline for {seconds(crash.recovered.downMillis)}, {inBrowser ? 'mostly a pause so that you can see it' : 'mostly restarting Java'}.
           The hashes cover every balance, order and queue position, and were compared in your browser.
         </p>
       )}

@@ -1,10 +1,9 @@
-package exchange.server;
+package exchange.market;
 
-import exchange.core.ExchangeCore;
 import exchange.engine.AccountKind;
 import exchange.engine.Command;
-import exchange.engine.Engine;
 import exchange.engine.View;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -28,20 +27,24 @@ public final class Market {
 
     private Market() {}
 
-    /** Lists instruments and opens bot accounts, skipping whatever recovery already brought back. */
-    static void open(ExchangeCore core) {
-        List<View.Instrument> listed = core.query(Engine::instruments).join();
+    /** The commands that set up a new exchange, without those whose effect is already there. */
+    public static List<Command> opening(List<View.Instrument> listed, List<View.Account> accounts) {
+        List<Command> commands = new ArrayList<>();
         for (Listing listing : LISTINGS.subList(Math.min(listed.size(), LISTINGS.size()), LISTINGS.size())) {
-            core.submit(new Command.ListInstrument(listing.symbol(), listing.name())).join();
+            commands.add(new Command.ListInstrument(listing.symbol(), listing.name()));
         }
-        List<String> accounts = core.query(Engine::accounts).join().stream()
-                .filter(account -> account.kind() == AccountKind.BOT).map(View.Account::name).toList();
         for (String bot : BOTS) {
-            if (!accounts.contains(bot)) {
-                core.submit(new Command.OpenAccount(
-                        AccountKind.BOT, bot, BOT_CASH, Collections.nCopies(LISTINGS.size(), BOT_SHARES), 64)).join();
+            if (accounts.stream().noneMatch(a -> a.kind() == AccountKind.BOT && a.name().equals(bot))) {
+                commands.add(new Command.OpenAccount(
+                        AccountKind.BOT, bot, BOT_CASH, Collections.nCopies(LISTINGS.size(), BOT_SHARES), 64));
             }
         }
+        return commands;
+    }
+
+    /** Account IDs of the bots, in the order of {@link #BOTS}. */
+    public static List<Long> botIds(List<View.Account> accounts) {
+        return accounts.stream().filter(account -> account.kind() == AccountKind.BOT).map(View.Account::id).toList();
     }
 
     /** The instrument ID, or -1. */

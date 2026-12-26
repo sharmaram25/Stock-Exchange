@@ -2,6 +2,7 @@
 build/
 node_modules/
 dist/
+dist-browser/
 data/
 .env
 *.log

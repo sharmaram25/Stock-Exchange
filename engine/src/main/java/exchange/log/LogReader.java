@@ -1,5 +1,6 @@
 package exchange.log;
 
+import exchange.engine.BinaryWriter;
 import exchange.engine.Command;
 import exchange.engine.CommandCodec;
 import java.io.Closeable;
@@ -14,7 +15,7 @@ import java.nio.file.StandardOpenOption;
  * {@link #incompleteBytes()}; any other problem throws {@link CorruptDataException}.
  */
 public final class LogReader implements Closeable {
-    private final FileChannel channel;
+    private final LogSource source;
     private ByteBuffer buffer = ByteBuffer.allocate(1 << 18).limit(0);
     private long offset;
     private long sequence;
@@ -23,8 +24,8 @@ public final class LogReader implements Closeable {
     private long timestamp;
     private ByteBuffer payload;
 
-    private LogReader(FileChannel channel, long offset, long sequence) {
-        this.channel = channel;
+    private LogReader(LogSource source, long offset, long sequence) {
+        this.source = source;
         this.offset = offset;
         this.sequence = sequence;
     }
@@ -38,23 +39,38 @@ public final class LogReader implements Closeable {
     public static LogReader openAt(Path file, long offset, long after) throws IOException {
         FileChannel channel = FileChannel.open(file, StandardOpenOption.READ);
         try {
-            return over(channel, offset, after);
+            return over(source(channel), offset, after);
         } catch (IOException e) {
             channel.close();
             throw e;
         }
     }
 
-    static LogReader over(FileChannel channel, long offset, long after) throws IOException {
+    static LogSource source(FileChannel channel) {
+        return new LogSource() {
+            @Override
+            public int read(ByteBuffer into, long position) throws IOException {
+                return channel.read(into, position);
+            }
+
+            @Override
+            public void close() throws IOException {
+                channel.close();
+            }
+        };
+    }
+
+    /** Reads from a known record boundary, or from offset 0 for the first record. */
+    public static LogReader over(LogSource source, long offset, long after) throws IOException {
         ByteBuffer header = ByteBuffer.allocate(LogFormat.FILE_HEADER);
-        while (header.hasRemaining() && channel.read(header, header.position()) >= 0) {}
+        while (header.hasRemaining() && source.read(header, header.position()) >= 0) {}
         header.flip();
         if (header.remaining() < LogFormat.FILE_HEADER
                 || header.getInt() != LogFormat.MAGIC
                 || header.getInt() != LogFormat.VERSION) {
             throw new CorruptDataException("Not a version " + LogFormat.VERSION + " command log");
         }
-        return new LogReader(channel, offset, after);
+        return new LogReader(source, Math.max(offset, LogFormat.FILE_HEADER), after);
     }
 
     /**
@@ -74,7 +90,7 @@ public final class LogReader implements Closeable {
         int start = buffer.position();
         int length = buffer.getInt(start);
         long recordSequence = buffer.getLong(start + 4);
-        if (LogFormat.crc(buffer.slice(start, 12)) != buffer.getInt(start + 12)) {
+        if (LogFormat.crc(BinaryWriter.slice(buffer, start, 12)) != buffer.getInt(start + 12)) {
             throw corrupt("header checksum does not match");
         }
         if (length < 0 || length > LogFormat.MAX_PAYLOAD) {
@@ -90,10 +106,10 @@ public final class LogReader implements Closeable {
         }
         start = buffer.position(); // fill may have moved the data
         int body = LogFormat.HEADER + length;
-        if (LogFormat.crc(buffer.slice(start, body)) != buffer.getInt(start + body)) {
+        if (LogFormat.crc(BinaryWriter.slice(buffer, start, body)) != buffer.getInt(start + body)) {
             throw corrupt("record checksum does not match");
         }
-        payload = buffer.slice(start + LogFormat.HEADER, length);
+        payload = BinaryWriter.slice(buffer, start + LogFormat.HEADER, length);
         timestamp = payload.getLong();
         buffer.position(start + total);
         sequence = recordSequence;
@@ -126,7 +142,7 @@ public final class LogReader implements Closeable {
 
     @Override
     public void close() throws IOException {
-        channel.close();
+        source.close();
     }
 
     /** Makes at least {@code bytes} available in the buffer, or returns false if the file ends first. */
@@ -141,7 +157,7 @@ public final class LogReader implements Closeable {
         buffer.compact();
         buffer.limit((int) Math.min(buffer.capacity(), buffer.position() + (limit - position)));
         while (buffer.position() < bytes && buffer.hasRemaining()) {
-            int read = channel.read(buffer, position);
+            int read = source.read(buffer, position);
             if (read < 0) {
                 break;
             }

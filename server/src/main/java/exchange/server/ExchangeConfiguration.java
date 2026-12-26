@@ -1,6 +1,8 @@
 package exchange.server;
 
 import exchange.core.ExchangeCore;
+import exchange.engine.Engine;
+import exchange.market.Market;
 import exchange.server.live.Publisher;
 import java.io.IOException;
 import org.slf4j.Logger;
@@ -24,7 +26,8 @@ class ExchangeConfiguration {
         log.info("Recovered to sequence {} in {} ms: snapshot {}, {} commands replayed, {} bytes truncated, state {}",
                 recovery.lastSequence(), Math.round(recovery.millis()), recovery.snapshotSequence(),
                 recovery.replayed(), recovery.truncatedBytes(), recovery.hash());
-        Market.open(core);
+        Market.opening(core.query(Engine::instruments).join(), core.query(Engine::accounts).join())
+                .forEach(command -> core.submit(command).join());
         publisher.start(core);
         return core;
     }
