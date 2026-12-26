@@ -54,7 +54,9 @@ final class MarketView {
     private record LevelKey(int instrument, Side side, long price) {}
 
     /** Everything needed to start a view, copied on the engine's thread. */
-    record Seed(long sequence, List<List<View.Level>> bids, List<List<View.Level>> asks, List<View.Account> accounts) {
+    record Seed(
+            long sequence, List<View.Instrument> instruments, List<List<View.Level>> bids,
+            List<List<View.Level>> asks, List<View.Account> accounts) {
         static Seed of(Engine engine) {
             List<List<View.Level>> bids = new ArrayList<>();
             List<List<View.Level>> asks = new ArrayList<>();
@@ -62,7 +64,7 @@ final class MarketView {
                 bids.add(engine.depth(instrument.id(), Side.BUY));
                 asks.add(engine.depth(instrument.id(), Side.SELL));
             }
-            return new Seed(engine.lastSequence(), bids, asks, engine.accounts());
+            return new Seed(engine.lastSequence(), engine.instruments(), bids, asks, engine.accounts());
         }
     }
 
@@ -81,9 +83,9 @@ final class MarketView {
             Book book = new Book();
             seed.bids().get(i).forEach(l -> book.bids.put(l.price(), level(l)));
             seed.asks().get(i).forEach(l -> book.asks.put(l.price(), level(l)));
-            book.lastPrice = Market.LISTINGS.get(i).openingPrice();
+            long traded = seed.instruments().get(i).lastPrice();
+            book.lastPrice = traded > 0 ? traded : Market.LISTINGS.get(i).openingPrice();
             if (earlier != null) {
-                book.lastPrice = earlier.books.get(i).lastPrice;
                 book.trades.addAll(earlier.books.get(i).trades);
             }
             books.add(book);

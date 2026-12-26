@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest'
+import { type Crash, recover, verdict } from './crash'
+import { apply, estimate, ladder, type Market } from './market'
+import type { Recovery, SnapshotMessage, UpdateMessage } from './messages'
+
+const recovery: Recovery = {
+  snapshotSequence: 0, lastSequence: 10, replayed: 10, truncatedBytes: 0, logBytes: 1, millis: 5, hash: 'abc',
+}
+const snapshot: SnapshotMessage = {
+  type: 'snapshot', sequence: 10, processId: 'p1', recovery, trades: [],
+  books: [{
+    instrument: 0, symbol: 'AAA', name: 'A', lastPrice: 100, openingPrice: 100,
+    bids: [{ price: 98, quantity: 5, orders: 1 }, { price: 99, quantity: 1, orders: 1 }],
+    asks: [{ price: 102, quantity: 4, orders: 1 }, { price: 101, quantity: 2, orders: 1 }],
+  }],
+}
+const update = (previous: number, sequence: number, extra: Partial<UpdateMessage> = {}): UpdateMessage =>
+  ({ type: 'update', previous, sequence, levels: [], trades: [], ...extra })
+const start = () => apply(null, snapshot) as Market
+
+describe('apply', () => {
+  it('replaces, adds and removes levels', () => {
+    const market = apply(start(), update(10, 12, {
+      levels: [
+        { instrument: 0, side: 'BUY', price: 99, quantity: 0, orders: 0 },
+        { instrument: 0, side: 'BUY', price: 97, quantity: 3, orders: 2 },
+        { instrument: 0, side: 'SELL', price: 101, quantity: 9, orders: 2 },
+      ],
+    })) as Market
+    expect(ladder(market.books[0]!, 'BUY').map((level) => level.price)).toEqual([98, 97])
+    expect(ladder(market.books[0]!, 'SELL')[0]).toEqual({ price: 101, quantity: 9, orders: 2 })
+    expect(market.sequence).toBe(12)
+  })
+
+  it('reports a gap instead of applying a later update', () => {
+    expect(apply(start(), update(11, 12))).toBe('gap')
+    expect(apply(start(), { type: 'heartbeat', sequence: 11 })).toBe('gap')
+  })
+
+  it('ignores updates that arrive before the first snapshot', () => {
+    expect(apply(null, update(10, 11))).toBeNull()
+  })
+
+  it('shows the newest trade first and as the last price', () => {
+    const trade = (id: number, price: number) =>
+      ({ id, instrument: 0, price, quantity: 1, takerSide: 'BUY' as const, time: id })
+    const market = apply(start(), update(10, 11, { trades: [trade(1, 101), trade(2, 102)] })) as Market
+    expect(market.books[0]!.trades.map((t) => t.id)).toEqual([2, 1])
+    expect(market.books[0]!.lastPrice).toBe(102)
+  })
+})
+
+it('estimates a market order by walking the book', () => {
+  expect(estimate(start().books[0]!, 'BUY', 3)).toEqual({ filled: 3, value: 2 * 101 + 102 })
+  expect(estimate(start().books[0]!, 'SELL', 100)).toEqual({ filled: 6, value: 99 + 5 * 98 })
+})
+
+describe('crash comparison', () => {
+  const crash: Crash = { processId: 'p1', sequence: 10, hash: 'abc', at: 1_000, recovered: null }
+
+  it('waits for a different process', () => {
+    expect(recover(crash, snapshot, 2_000)).toBe(crash)
+    expect(verdict(crash)).toBe('waiting')
+  })
+
+  it('matches only if both hash and sequence are the same', () => {
+    const next = { ...snapshot, processId: 'p2' }
+    expect(verdict(recover(crash, next, 2_000)!)).toBe('match')
+    expect(verdict(recover({ ...crash, hash: 'abd' }, next, 2_000)!)).toBe('mismatch')
+    expect(verdict(recover({ ...crash, sequence: 11 }, next, 2_000)!)).toBe('mismatch')
+  })
+})

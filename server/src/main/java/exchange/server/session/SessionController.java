@@ -26,9 +26,11 @@ class SessionController {
         this.settings = settings;
     }
 
+    /** 204 when there is none, because for a first visit that is not an error. */
     @GetMapping
-    Session current(HttpServletRequest request) {
-        return sessions.find(request).map(this::describe).orElseThrow(Sessions::expired);
+    ResponseEntity<Session> current(HttpServletRequest request) {
+        return sessions.find(request).map(this::describe).map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     /** Starts a guest session, or returns the one this browser already has. */

@@ -54,6 +54,7 @@ class MatchingRulesTest {
 
         assertEquals(5, result.filledQuantity());
         assertEquals(50, result.filledValue());
+        assertEquals(10, engine.instruments().get(ACME).lastPrice());
     }
 
     @Test

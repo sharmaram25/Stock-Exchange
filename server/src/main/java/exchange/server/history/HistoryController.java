@@ -30,11 +30,11 @@ class HistoryController {
         this.sessions = sessions;
     }
 
-    /** @param seconds candle length; a multiple of 15 */
+    /** @param seconds candle length; a multiple of 5 */
     @GetMapping("/api/candles/{symbol}")
     List<Candle> candles(@PathVariable String symbol, @RequestParam(defaultValue = "60") int seconds) {
         int instrument = Market.instrument(symbol);
-        if (instrument < 0 || seconds < 15 || seconds > 3_600 || seconds % 15 != 0) {
+        if (instrument < 0 || seconds < 5 || seconds > 3_600 || seconds % 5 != 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST", "Unknown symbol or interval.");
         }
         long millis = seconds * 1_000L;

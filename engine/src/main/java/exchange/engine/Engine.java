@@ -26,6 +26,8 @@ public final class Engine {
         final OrderBook book = new OrderBook();
         /** Shares in circulation: the total over all accounts, available and reserved. */
         long issued;
+        /** Price of the latest trade, or 0 before the first. */
+        long lastPrice;
 
         Instrument(String symbol, String name) {
             this.symbol = symbol;
@@ -186,6 +188,7 @@ public final class Engine {
             }
             remaining -= quantity;
             filledValue += maker.price * quantity;
+            instruments.get(order.instrument()).lastPrice = maker.price;
 
             events.accept(new Event.Trade(
                     trades++, order.instrument(), maker.price, quantity,
@@ -346,7 +349,7 @@ public final class Engine {
     public List<View.Instrument> instruments() {
         List<View.Instrument> views = new ArrayList<>();
         for (Instrument instrument : instruments) {
-            views.add(new View.Instrument(views.size(), instrument.symbol, instrument.name));
+            views.add(new View.Instrument(views.size(), instrument.symbol, instrument.name, instrument.lastPrice));
         }
         return views;
     }

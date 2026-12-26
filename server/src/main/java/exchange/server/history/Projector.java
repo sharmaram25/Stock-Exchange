@@ -31,7 +31,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Component
 public class Projector implements SmartLifecycle {
-    static final long CANDLE_MILLIS = 15_000;
+    static final long CANDLE_MILLIS = 5_000;
     private static final int MAX_COMMANDS_PER_TRANSACTION = 1_000;
     private static final Logger log = LoggerFactory.getLogger(Projector.class);
 
@@ -42,7 +42,7 @@ public class Projector implements SmartLifecycle {
     private final TransactionTemplate transaction;
 
     private volatile boolean running;
-    private volatile long projected;
+    private volatile long projected = -1;
     private Thread thread;
 
     Projector(ExchangeCore core, DataSource dataSource, JdbcClient jdbc, NamedParameterJdbcTemplate batch,
@@ -54,7 +54,7 @@ public class Projector implements SmartLifecycle {
         this.transaction = transaction;
     }
 
-    /** Everything up to this sequence is in PostgreSQL. */
+    /** Everything up to this sequence is in PostgreSQL; -1 until the database has been reached. */
     public long projectedSequence() {
         return projected;
     }

@@ -225,11 +225,15 @@ class ServerTest {
             port = first.port;
             guest = Guest.join(port);
             original = guest.limit(key, "NIMBLO", "BUY", PRICE, 2);
+            Guest.join(port).limit(UUID.randomUUID(), "NIMBLO", "SELL", PRICE, 1);
             hash = first.core().query(StateCodec::hash).join();
         }
         try (TestServer second = TestServer.start(other, database, "--server.port=" + port)) {
             assertEquals(hash, second.core().recovery().hash());
             assertEquals(original, guest.limit(key, "NIMBLO", "BUY", PRICE, 2));
+            try (var feed = guest.feed()) {
+                assertEquals(PRICE, feed.next("snapshot").get("books").get(0).get("lastPrice").asLong());
+            }
         }
     }
 
